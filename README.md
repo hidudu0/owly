@@ -2,7 +2,7 @@
 
 **막차 끊겨도, Owly.** 0~4시, 같은 방향 귀가객을 7~9인승 승합차에 모아 집 근처까지 데려다주는 심야 DRT. 2026 서울 야간경제 해커톤 팀 CRAVE.
 
-- 데모: https://n-route-eta.vercel.app
+- 데모: https://owly-seoul.vercel.app
 - 이 저장소: 배차·정산 core, 시뮬레이터 데이터, 카카오 어댑터, KPI 리포트, 앱 껍데기(Vite + React)
 
 ## 실행법
@@ -53,6 +53,11 @@ python3 scripts/build_data.py   # src/data/*.json 다시 만들기 (docs/data.md
 - 서울시: 기사 지급액 − 승객 요금 합. 차 1대가 시간당 약 6.3명을 태우면 지원 0원.
 
 ## 화면 연결 (UI 개발자용)
+
+- 화면 시안: `docs/ui-mockup/index.html` (A 지도 중심 시안. 브라우저로 열어 본다. 광고 사진은 저작권 때문에 저장소에 넣지 않았다)
+- 캐릭터 올리(택시 랜턴): `public/olly-lantern.png` (배경 투명, 앱에서는 `/olly-lantern.png`)
+- 디자인 확정값: 밤 배경(`--navy #0d0b33`) + 은은한 빛, 글꼴 Wanted Sans, 스플래시 로고 3.0초 → 광고 2.0초, Owly 글씨 42px, 한 줄 소개 "막차 끊겨도, Owly"
+- 카카오 지도 키: `.env.local`에 `VITE_KAKAO_JS_KEY=...` (팀에게 따로 받는다. git에 올리지 않는다). `npm run dev`에서는 `/api/route`가 없어 길찾기는 추정 경로로 대신한다. 배포 주소에서는 카카오 길찾기를 쓴다
 
 화면은 `src/core/index.ts`만 import 한다. 상태 하나(`World`)를 `reduce`로 바꾸고, `myView(world)`가 돌려주는 값 하나로 화면 하나를 그린다.
 

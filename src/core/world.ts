@@ -310,8 +310,8 @@ export function posAt(legs: Leg[], t: Min, home: LatLng): LatLng {
 function scheduleCompanions(w: World, me: { request: { origin: LatLng; dest: Place; at: Min }; status: { tag: string; tripId?: string } }): void {
   const tripId = me.status.tripId
   if (!tripId || w.sim.companions <= 0) return
-  const d = w.config.dispatch
-  const window = d.kind === 'gather' ? d.windowMin : 5
+  // 남은 모으기 시간 안에 고르게. 다른 사람이 먼저 연 운행에 합류했으면 마감이 7분보다 빠르다
+  const window = w.config.dispatch.kind === 'gather' ? Math.max(0.5, w.trips[tripId].departAt - w.now) : 5
   for (let i = 1; i <= w.sim.companions; i++) {
     const r = 300 + 600 * rand(w)
     const a = 2 * Math.PI * rand(w)
