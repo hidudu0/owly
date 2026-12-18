@@ -301,7 +301,7 @@ function Sheet({ v, w, dest, onPick, send, home, stars, setStars }: SheetProps) 
                 {s.kind === 'board' ? <CircleCheck size={18} color="var(--sub)" /> : s.me ? <MapPin size={18} color="var(--ac)" /> : s.done ? <CircleCheck size={18} color="var(--sub)" /> : <CircleDot size={18} color="var(--sub)" />}
                 {s.me && s.kind === 'drop'
                   ? <b className="grow">{short(s.label)} · 나는 {myIdx}번째 하차</b>
-                  : <span className={`grow ${s.kind === 'board' ? 'sub' : ''}`}>{s.label} · {s.kind === 'board' ? '탑승' : '1명 하차'}</span>}
+                  : <span className={`grow ${s.kind === 'board' ? 'sub' : ''}`}>{short(s.label)} · {s.kind === 'board' ? '탑승' : '1명 하차'}</span>}
                 {s.me && s.kind === 'drop' ? <b>{clock(s.at)}</b> : <span className="sub">{clock(s.at)}</span>}
               </div>
             ))}
