@@ -29,6 +29,7 @@ docs/loop/
 .env*
 
 # 광고 사진: 저작권 확인 전이라 공개 저장소에 올리지 않는다 (로컬 시연용)
+public/img/gm-*
 public/img/ad-*
 
 # 피드백 모드 댓글 (로컬)

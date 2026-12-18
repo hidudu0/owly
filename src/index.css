@@ -80,7 +80,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .mini { position: absolute; left: 10px; right: 10px; bottom: calc(100% + 10px); height: 50px; border-radius: 14px; background: linear-gradient(100deg, #232838, #10131C); color: #fff; display: flex; align-items: center; gap: 9px; padding: 0 6px 0 10px; box-shadow: 0 6px 18px rgba(0,0,0,.18); transition: opacity .2s; }
 .mini.hide { opacity: 0; }
 .mini .plain { color: #fff; }
-.mini .thumb { width: 34px; height: 34px; border-radius: 9px; background: url(/img/ad-thumb.jpg) center/cover; box-shadow: 0 0 0 1px rgba(232,194,122,.65); flex: none; }
+.mini .thumb { width: 34px; height: 34px; border-radius: 9px; background: url(/img/gm-thumb.jpg) center/cover; box-shadow: 0 0 0 1px rgba(232,194,122,.65); flex: none; }
 .mini .mn { font-family: "Nanum Myeongjo", serif; font-weight: 800; color: #FFF4DC; }
 .mini b, .mini small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mini b { font-size: 13px; line-height: 1.2; }
@@ -109,7 +109,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .search input { flex: 1; border: 0; outline: 0; font: inherit; font-size: 16px; background: none; }
 .hit { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 0 4px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; font-size: 15px; }
 
-/* 앱 시작: 로고 3초 → 광고 2초 (05 시안 그대로) */
+/* 앱 시작: 로고 3초 → 광고 2초 (05 시안 그대로)
+   광고 화면 class·파일 이름에 ad를 쓰지 않는다: 광고 차단기(EasyList ##.adfull 등)가 통째로 숨긴다 (src/adblock.test.ts) */
 .boot { position: absolute; inset: 0; z-index: 10; }
 .logo { position: absolute; inset: 0; overflow: hidden; background: linear-gradient(#141C45 0%, #0B1026 55%, #060914 100%); color: #FFF4D6; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding-bottom: 40px; }
 .logo .sky { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -129,26 +130,26 @@ button { font: inherit; color: inherit; cursor: pointer; }
 @keyframes neon-on { from { color: #5A4A20; text-shadow: none; } }
 .logo small { position: relative; font-size: 15px; font-weight: 600; opacity: .9; margin-top: 6px; animation: fade-in .4s ease-out .95s both; }
 @keyframes fade-in { from { opacity: 0; } }
-.adfull { position: absolute; z-index: 1; overflow: hidden; background: linear-gradient(100deg, #232838, #10131C); color: #fff; animation: fade-in .25s both;
+.evfull { position: absolute; z-index: 1; overflow: hidden; background: linear-gradient(100deg, #232838, #10131C); color: #fff; animation: fade-in .25s both;
   transition: top .5s cubic-bezier(.3,.7,.2,1), left .5s cubic-bezier(.3,.7,.2,1), width .5s cubic-bezier(.3,.7,.2,1), height .5s cubic-bezier(.3,.7,.2,1), border-radius .5s, opacity .25s; }
-.adfull .full { position: absolute; inset: 0; transition: opacity .25s; }
+.evfull .full { position: absolute; inset: 0; transition: opacity .25s; }
 .boot[data-stage=fold] { pointer-events: none; }
 .boot[data-stage=fold] .full { opacity: 0; }
-.ad-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; transform-origin: 62% 68%; animation: kb 3.4s cubic-bezier(.2,.6,.2,1) both; }
+.ev-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; transform-origin: 62% 68%; animation: kb 3.4s cubic-bezier(.2,.6,.2,1) both; }
 @keyframes kb { from { transform: scale(1.09); } to { transform: scale(1); } }
 .skip { position: absolute; z-index: 3; top: calc(16px + var(--st)); right: 14px; border: 0; border-radius: 99px; padding: 7px 12px; background: rgba(0,0,0,.45); color: #fff; font-size: 12px; }
-.ad-stack { position: absolute; z-index: 2; left: 12px; right: 12px; bottom: 56px; text-align: center; }
-.ad-stack p { text-shadow: 0 1px 3px rgba(0,0,0,.7), 0 2px 18px rgba(0,0,0,.6); animation: up .6s cubic-bezier(.2,.7,.2,1) both; }
-.ad-stack p:nth-child(2) { animation-delay: .08s; } .ad-stack p:nth-child(3) { animation-delay: .16s; } .ad-stack p:nth-child(4) { animation-delay: .24s; }
-.ad-eye { font-size: 14px; font-weight: 600; color: rgba(255,255,255,.92); }
-.ad-stack .ad-name { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 2px; font-family: "Nanum Myeongjo", serif; font-weight: 800; font-size: 40px; line-height: 1.2; letter-spacing: -.02em; color: #FFF4DC; text-shadow: 0 0 18px rgba(255,200,110,.45), 0 2px 6px rgba(0,0,0,.6); }
-.ad-name::before, .ad-name::after { content: ""; width: 24px; height: 1px; background: linear-gradient(90deg, rgba(232,194,122,0), #E8C27A); }
-.ad-name::after { transform: scaleX(-1); }
-.ad-stack .ad-date { margin-top: 12px; font-size: 44px; font-weight: 800; letter-spacing: -.03em; line-height: 1; }
-.ad-stack .ad-sub { margin-top: 9px; font-size: 13px; color: rgba(255,255,255,.94); }
-.ad-note { position: absolute; z-index: 2; left: 0; right: 0; bottom: calc(18px + var(--sb)); text-align: center; font-size: 10px; color: rgba(255,255,255,.62); }
+.ev-stack { position: absolute; z-index: 2; left: 12px; right: 12px; bottom: 56px; text-align: center; }
+.ev-stack p { text-shadow: 0 1px 3px rgba(0,0,0,.7), 0 2px 18px rgba(0,0,0,.6); animation: up .6s cubic-bezier(.2,.7,.2,1) both; }
+.ev-stack p:nth-child(2) { animation-delay: .08s; } .ev-stack p:nth-child(3) { animation-delay: .16s; } .ev-stack p:nth-child(4) { animation-delay: .24s; }
+.ev-eye { font-size: 14px; font-weight: 600; color: rgba(255,255,255,.92); }
+.ev-stack .ev-name { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 2px; font-family: "Nanum Myeongjo", serif; font-weight: 800; font-size: 40px; line-height: 1.2; letter-spacing: -.02em; color: #FFF4DC; text-shadow: 0 0 18px rgba(255,200,110,.45), 0 2px 6px rgba(0,0,0,.6); }
+.ev-name::before, .ev-name::after { content: ""; width: 24px; height: 1px; background: linear-gradient(90deg, rgba(232,194,122,0), #E8C27A); }
+.ev-name::after { transform: scaleX(-1); }
+.ev-stack .ev-date { margin-top: 12px; font-size: 44px; font-weight: 800; letter-spacing: -.03em; line-height: 1; }
+.ev-stack .ev-sub { margin-top: 9px; font-size: 13px; color: rgba(255,255,255,.94); }
+.ev-note { position: absolute; z-index: 2; left: 0; right: 0; bottom: calc(18px + var(--sb)); text-align: center; font-size: 10px; color: rgba(255,255,255,.62); }
 @keyframes up { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .street .zoom, .logo b, .logo small, .ad-art, .ad-stack p, .mini, .mk-radar i { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .street .zoom, .logo b, .logo small, .ev-art, .ev-stack p, .mini, .mk-radar i { animation: none !important; } }
 .ico.plain { width: 42px; }
 
 /* 지도: 찾는 중 새로 잡힌 승객 */
@@ -194,10 +195,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .big { font-size: 26px; font-weight: 800; }
 .trip { display: grid; gap: 4px; padding: 14px 2px; border-bottom: 1px solid var(--line); }
 .save-t { color: #0B8A47; font-weight: 600; }
-.coupon { display: flex; align-items: center; gap: 12px; padding: 16px 14px; border-radius: 14px; background: #F4F6FB; margin-bottom: 10px; color: var(--ac); }
-.coupon b { color: var(--ink); }
-.coupon.ad { background: linear-gradient(100deg, #232838, #10131C); color: #E8C27A; }
-.coupon.ad b { color: #FFF4DC; } .coupon.ad .sub { color: rgba(255,255,255,.65); }
 .stat3 { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; margin: 4px 0 10px; }
 .stat3 div { display: grid; gap: 2px; } .stat3 b { font-size: 18px; } .stat3 span { font-size: 12px; color: var(--sub); }
 .toggle { width: 46px; height: 28px; border-radius: 99px; background: var(--line); position: relative; flex: none; transition: background .2s; }
@@ -338,9 +335,9 @@ select.fchip { appearance: none; padding-right: 26px; background: #fff url("data
 .ticket .amt b { font-size: 17px; }
 .ticket .amt span { font-size: 11px; font-weight: 700; opacity: .85; }
 .ticket .grow { padding: 12px 12px 12px 0; }
-.ticket.ad { background: linear-gradient(100deg, #232838, #10131C); color: #FFF4DC; }
-.ticket.ad .amt { background: #E8C27A; color: #2A2205; border-right-color: #10131C; }
-.ticket.ad .sub { color: rgba(255,255,255,.65); }
+.ticket.gold { background: linear-gradient(100deg, #232838, #10131C); color: #FFF4DC; }
+.ticket.gold .amt { background: #E8C27A; color: #2A2205; border-right-color: #10131C; }
+.ticket.gold .sub { color: rgba(255,255,255,.65); }
 .shop { display: flex; align-items: center; gap: 12px; padding: 12px 2px; border-bottom: 1px solid var(--line); }
 .event { display: flex; align-items: center; gap: 12px; margin-top: 16px; padding: 14px; border-radius: 14px; background: #FFF6D6; color: #6B4E00; }
 .event b { color: var(--ink); }

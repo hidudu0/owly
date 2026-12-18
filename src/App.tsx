@@ -715,7 +715,7 @@ function Benefits({ notify }: { notify: (t: string, b: string) => void }) {
       {err && <p className="sm err">{err}</p>}
       <p className="section">내 쿠폰 {coupons.length}장</p>
       {coupons.map((c) => (
-        <div key={c.title} className={`ticket ${c.ad ? 'ad' : ''}`}>
+        <div key={c.title} className={`ticket ${c.ad ? 'gold' : ''}`}>
           <div className="amt"><b>{c.won}</b>{c.dday !== null && <span>D-{c.dday}</span>}</div>
           <div className="grow"><b>{c.title}</b><p className="sm sub">{c.note}</p><p className="sm sub">{c.until}</p></div>
         </div>
@@ -873,16 +873,16 @@ function Splash({ stage }: { stage: 'logo' | 'ad' | 'fold' }) {
   return (
     <div className="boot" data-stage={stage}>
       {stage !== 'logo' && (
-        <div className="adfull" style={box}>
+        <div className="evfull" style={box}>
           <div className="full">
-            <img className="ad-art" src="/img/ad-gwanghwamun.jpg" alt="" />
-            <div className="ad-stack">
-              <p className="ad-eye">2026 서울윈터페스티벌</p>
-              <p className="ad-name">광화문 마켓</p>
-              <p className="ad-date">12.11 – 1.10</p>
-              <p className="ad-sub">2026.12.11(금) – 2027.01.10(일) · 광화문광장</p>
+            <img className="ev-art" src="/img/gm-poster.jpg" alt="" />
+            <div className="ev-stack">
+              <p className="ev-eye">2026 서울윈터페스티벌</p>
+              <p className="ev-name">광화문 마켓</p>
+              <p className="ev-date">12.11 – 1.10</p>
+              <p className="ev-sub">2026.12.11(금) – 2027.01.10(일) · 광화문광장</p>
             </div>
-            <p className="ad-note">시안용 예시 광고 · 실제 광고·제휴 아님</p>
+            <p className="ev-note">시안용 예시 광고 · 실제 광고·제휴 아님</p>
           </div>
         </div>
       )}
