@@ -216,7 +216,7 @@ function Sheet({ v, w, dest, onPick, send, home, stars, setStars }: SheetProps) 
           {v.tag === 'quote' ? (
             <>
               <div className="fares">
-                <div className="fare on"><b className="sm ac">같이 타기</b><div className="sm sub">{v.km.toFixed(1)}km · 약 {Math.round(v.totalMin)}분</div><b>{won(v.fare)}</b></div>
+                <div className="fare on"><b className="sm ac">Owly</b><div className="sm sub">{v.km.toFixed(1)}km · 약 {Math.round(v.totalMin)}분</div><b>{won(v.fare)}</b></div>
                 <div className="fare"><b className="sm">심야버스</b><div className="sm sub">집 근처 X</div><b>{won(v.bus.fare)}</b></div>
                 <div className="fare"><b className="sm">택시</b><div className="sm sub">약 {Math.max(1, Math.round(v.taxi.min))}분</div><b>{won(v.taxi.fare)}</b></div>
               </div>
@@ -413,7 +413,7 @@ function Splash({ stage, onSkip }: { stage: 'logo' | 'ad'; onSkip: () => void })
           <p className="ad-note">시안용 예시 광고 · 실제 광고·제휴 아님</p>
         </div>
       )}
-      {stage === 'logo' && (
+      {(
         <div className="logo">
           <svg className="sky" viewBox="0 0 286 606" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
             <path d="M236 58 a26 26 0 1 0 22 40 a21 21 0 1 1 -22 -40z" fill="#FFF1D2" />
