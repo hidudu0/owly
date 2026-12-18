@@ -215,13 +215,7 @@ function Sheet({ v, w, dest, onPick, send, home, stars, setStars }: SheetProps) 
           </div>
           {v.tag === 'quote' ? (
             <>
-              <div className="fares">
-                <div className="fare on"><b className="sm ac">Owly</b><div className="sm sub">{v.km.toFixed(1)}km · 약 {Math.round(v.totalMin)}분</div><b>{won(v.fare)}</b></div>
-                <div className="fare"><b className="sm">심야버스</b><div className="sm sub">집 근처 X</div><b>{won(v.bus.fare)}</b></div>
-                <div className="fare"><b className="sm">택시</b><div className="sm sub">약 {Math.max(1, Math.round(v.taxi.min))}분</div><b>{won(v.taxi.fare)}</b></div>
-              </div>
-              <p className="sm sub note">거리요금 · 4km까지 3,000원, 이후 1km마다 350원</p>
-              <button className="btn" onClick={() => send({ type: 'reserve' })}>같이 탈 사람 찾기</button>
+              <button className="btn" onClick={() => send({ type: 'reserve' })} style={{ marginTop: 12 }}>같이 탈 사람 찾기</button>
             </>
           ) : v.tag === 'noService' ? (
             <>
