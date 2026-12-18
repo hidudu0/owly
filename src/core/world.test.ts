@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createWorld, DEFAULT_CONFIG, myView, nightReport, reduce, riderFare, vehiclePins } from './index.ts'
 import type { Action, Config, DestinationPool, Hotspot, LatLng, MyView, Place, Spot, World } from './index.ts'
-import { driveKm } from './geo.ts'
+import { driveKm, haversineKm } from './geo.ts'
 
 // 같은 경도 위의 점은 haversine 거리가 위도 차이 × 111.195km
 const M_PER_DEG = (6371.0088 * 1000 * Math.PI) / 180
@@ -117,6 +117,22 @@ describe('cancel and no-show fees', () => {
       w = tick(w, 60) // 차가 돌아올 때까지
     }
     expect(myView(act(w, search()))).toEqual({ tag: 'blocked', noShows: 3 })
+  })
+})
+
+describe('demo story mode (companions on)', () => {
+  it('my van carries only riders headed near my home, even with busy background demand', () => {
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      let w = make({ seed, companions: 3, fakeRiders: true, config: { demandPerHour: 120 } })
+      w = tick(w, 10)
+      w = act(w, search(), { type: 'reserve' })
+      w = act(until(w, 'boarding'), { type: 'board' })
+      const me = Object.values(w.riders).find((r) => r.isMe)!
+      if (me.status.tag !== 'onboard') throw new Error(`seed ${seed}: ${me.status.tag}`)
+      const trip = w.trips[me.status.tripId]
+      const far = trip.riderIds.map((id) => w.riders[id]).filter((r) => haversineKm(r.request.dest.pos, home.pos) > 1)
+      expect(far.map((r) => r.request.dest.name), `seed ${seed}`).toEqual([])
+    }
   })
 })
 
