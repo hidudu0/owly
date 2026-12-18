@@ -6,10 +6,10 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/wanteddev/wanted-sans@v1.0.3/packages/wanted-sans/fonts/webfonts/variable/split/WantedSansVariable.min.css" />
 <style>
   * { box-sizing: border-box; margin: 0; }
-  body { font-family: "Wanted Sans Variable", system-ui, sans-serif; background: #1B1E27; color: #E9ECF3; display: flex; gap: 24px; padding: 16px; height: 100vh; overflow: hidden; }
+  body { font-family: "Wanted Sans Variable", system-ui, sans-serif; background: #1B1E27; color: #E9ECF3; display: flex; gap: 40px; padding: 24px; height: 100vh; overflow: hidden; }
   button { font: inherit; cursor: pointer; }
   .stage { flex: none; position: relative; }
-  .phone { position: absolute; left: 0; top: 0; width: 390px; height: 844px; transform-origin: 0 0; border-radius: 28px; overflow: hidden; box-shadow: 0 0 0 8px #0E1016, 0 20px 60px rgba(0,0,0,.5); }
+  .phone { position: absolute; left: 0; top: 0; width: 390px; height: 844px; transform-origin: 0 0; border-radius: 46px; overflow: hidden; box-shadow: 0 0 0 12px #101014, 0 0 0 14px #3A3A44, 0 0 0 17px #1C1C22, 0 30px 70px rgba(0,0,0,.6); }
   .phone iframe { width: 390px; height: 844px; border: 0; display: block; background: #fff; }
   .layer { position: absolute; inset: 0; }
   .layer.use { pointer-events: none; }
@@ -50,7 +50,7 @@
 <body>
 <div class="stage" id="stage">
   <div class="phone" id="phone">
-    <iframe id="app" src="/"></iframe>
+    <iframe id="app" src="/?embed"></iframe>
     <div class="layer use" id="layer"></div>
   </div>
 </div>
@@ -67,10 +67,10 @@
   </div>
   <div id="draft"></div>
   <div class="list" id="list"></div>
-  <p class="help">조작으로 원하는 화면까지 간 뒤 핀(클릭)이나 구역(드래그)을 고르세요. 핀·구역 모드에서는 앱 시간이 멈춥니다. 댓글 입력 중 <kbd>Enter</kbd> 저장, <kbd>Shift+Enter</kbd> 줄바꿈, <kbd>Esc</kbd> 취소.</p>
+  <p class="help">배포 사이트와 같은 아이폰 화면입니다. 조작 모드에서 홈 화면의 Owly 아이콘을 눌러 앱을 열고, 아래 막대를 누르면 홈 화면으로 돌아갑니다. <b>처음부터</b>는 홈 화면부터 다시 시작합니다. 원하는 화면까지 간 뒤 핀(클릭)이나 구역(드래그)을 고르세요. 핀·구역 모드에서는 앱 시간이 멈춥니다. 댓글 입력 중 <kbd>Enter</kbd> 저장, <kbd>Shift+Enter</kbd> 줄바꿈, <kbd>Esc</kbd> 취소.</p>
 </div>
 <script>
-const NAMES = { logo: '로고 스플래시', ad: '광고 스플래시', idle: '홈', quote: '홈 (도착지 선택됨)', noService: '승차 지점 없음', picker: '도착지 검색', searching: '같이 갈 사람 찾기', walking: '승차 지점까지 걷기', boarding: '탑승 대기', onboard: '타고 가기', arrived: '하차·결제', unmatched: '매칭 실패', cancelled: '취소됨', blocked: '이용 정지', menu: '메뉴', call: '기사님 전화', nav: '길 안내', history: '이용내역', benefits: '혜택', me: '내 정보', pay: '결제 수단', safety: '안심 설정', rules: '취소·노쇼 규정', help: '고객센터' }
+const NAMES = { 'iphone-home': '아이폰 홈 화면', logo: '로고 스플래시', ad: '광고 스플래시', idle: '홈', quote: '홈 (도착지 선택됨)', noService: '승차 지점 없음', picker: '도착지 검색', searching: '같이 갈 사람 찾기', walking: '승차 지점까지 걷기', boarding: '탑승 대기', onboard: '타고 가기', arrived: '하차·결제', unmatched: '매칭 실패', cancelled: '취소됨', blocked: '이용 정지', menu: '메뉴', call: '기사님 전화', nav: '길 안내', history: '이용내역', benefits: '혜택', me: '내 정보', pay: '결제 수단', safety: '안심 설정', rules: '취소·노쇼 규정', help: '고객센터' }
 const name = (s) => NAMES[s] || s || '-'
 const $ = (id) => document.getElementById(id)
 const app = $('app'), layer = $('layer'), phone = $('phone'), stage = $('stage')
@@ -79,7 +79,7 @@ let comments = [], mode = 'use', hold = false, screen = '', draft = null, hot = 
 // 화면 높이에 맞춰 폰을 줄인다
 let scale = 1
 function fit() {
-  scale = Math.min(1, (innerHeight - 32) / 844)
+  scale = Math.min(1, (innerHeight - 48) / 844)
   phone.style.transform = `scale(${scale})`
   stage.style.width = 390 * scale + 'px'; stage.style.height = 844 * scale + 'px'
 }
@@ -108,8 +108,9 @@ setInterval(() => {
 
 function targetAt(x, y) {
   const el = app.contentDocument?.elementFromPoint(x, y)
+  if (y < 50) return '상태 표시줄'
   if (!el) return ''
-  const hit = el.closest('button, .sheet, .mini, .top, .tabs, .boot, .map') || el
+  const hit = el.closest('button, .noti, .sheet, .mini, .top, .tabs, .boot, .map') || el
   const txt = (el.innerText || el.getAttribute('aria-label') || '').trim() || (hit.innerText || '').trim()
   if (hit.classList.contains('map') && !txt) return '지도'
   return txt.replace(/\s+/g, ' ').slice(0, 90)
@@ -187,11 +188,14 @@ $('list').onclick = (e) => {
   else { hot = hot === c.id ? null : c.id; render(); return }
   save(); render()
 }
-addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'TEXTAREA') return
+function onKey(e) {
+  if (/INPUT|TEXTAREA/.test(e.target.tagName)) return
   if (e.key === '1') setMode('use'); if (e.key === '2') setMode('pin'); if (e.key === '3') setMode('area')
   if (e.key === 'Escape') cancelDraft()
-})
+}
+addEventListener('keydown', onKey)
+// 앱 화면을 누른 뒤에도 1·2·3 단축키가 먹게
+app.onload = () => app.contentWindow.addEventListener('keydown', onKey)
 </script>
 </body>
 </html>

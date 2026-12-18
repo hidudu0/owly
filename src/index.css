@@ -298,3 +298,4 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .launch.grow img { opacity: 0; }
 .desk-note { color: rgba(255,255,255,.6); font-size: 13px; }
 .desk-note b { color: #FFE08A; }
+.screen.embed { position: fixed; inset: 0; width: auto; height: auto; border-radius: 0; }
