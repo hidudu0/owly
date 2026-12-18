@@ -40,10 +40,16 @@ const api: Plugin = {
       let body = ''
       req.on('data', (c) => (body += c))
       req.on('end', async () => {
-        const r = await route.fetch(new Request('http://local/api/route', { method: req.method, body: req.method === 'POST' ? body : undefined }))
-        res.statusCode = r.status
-        res.setHeader('content-type', 'application/json')
-        res.end(Buffer.from(await r.arrayBuffer()))
+        // 카카오 연결이 끊기면 개발 서버째 죽지 않게 502로 답한다 (앱은 추정 경로로 넘어간다)
+        try {
+          const r = await route.fetch(new Request('http://local/api/route', { method: req.method, body: req.method === 'POST' ? body : undefined }))
+          res.statusCode = r.status
+          res.setHeader('content-type', 'application/json')
+          res.end(Buffer.from(await r.arrayBuffer()))
+        } catch (e) {
+          res.statusCode = 502
+          res.end(String(e))
+        }
       })
     })
   },
