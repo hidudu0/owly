@@ -5,17 +5,65 @@ import { loadKakaoMaps } from './kakao/index.ts'
 
 export type Feature = { id: string } & (
   | { kind: 'me'; pos: LatLng }
-  | { kind: 'car'; pos: LatLng; mine?: boolean; heading?: number } // heading: 북쪽 0°, 시계 방향
+  | { kind: 'car'; pos: LatLng; mine?: boolean; heading?: number; track?: Track } // heading: 북쪽 0°, 시계 방향
   | { kind: 'spot'; pos: LatLng; label: string }
   | { kind: 'dest'; pos: LatLng }
   | { kind: 'other'; pos: LatLng }
   | { kind: 'rider'; pos: LatLng } // 찾는 중에 새로 잡힌 같은 방향 승객
   | { kind: 'walk'; path: LatLng[] }
-  | { kind: 'route'; path: LatLng[] }
+  | { kind: 'route'; path: LatLng[]; muted?: boolean } // muted = 내가 내린 뒤의 길 (회색)
   | { kind: 'radar'; pos: LatLng }
 )
 
 type Props = { features: Feature[]; fit: LatLng[]; fitKey: string; padBottom: number }
+
+/** 차가 달리는 도로 구간. f = 구간 길이 중 지금까지 간 비율 (0~1). key가 같으면 같은 구간이라 그 길을 따라 이어 움직인다 */
+export type Track = { key: string; path: LatLng[]; f: number }
+
+/** 길(path) 위 비율 f 지점과 그때 방향 */
+export function along(path: LatLng[], f: number): { pos: LatLng; heading: number } {
+  const kx = Math.cos((path[0].lat * Math.PI) / 180)
+  const seg = path.slice(1).map((p, i) => Math.hypot(p.lat - path[i].lat, (p.lng - path[i].lng) * kx))
+  let left = Math.max(0, Math.min(1, f)) * seg.reduce((a, b) => a + b, 0)
+  for (let i = 0; i < seg.length; i++) {
+    if (left <= seg[i] || i === seg.length - 1) {
+      const t = seg[i] ? Math.min(1, left / seg[i]) : 1
+      const a = path[i], b = path[i + 1]
+      return { pos: { lat: a.lat + (b.lat - a.lat) * t, lng: a.lng + (b.lng - a.lng) * t }, heading: bearing(a, b) }
+    }
+    left -= seg[i]
+  }
+  return { pos: path[path.length - 1], heading: 0 }
+}
+export const bearing = (a: LatLng, b: LatLng) =>
+  (Math.atan2((b.lng - a.lng) * Math.cos((a.lat * Math.PI) / 180), b.lat - a.lat) * 180) / Math.PI
+
+/** 지도 중 위 칩과 아래 시트·배너·탭에 가리지 않는 부분 (위·아래에서 가려진 px) */
+function covered(el: HTMLElement): { top: number; bottom: number } {
+  const host = el.parentElement?.parentElement
+  const box = el.getBoundingClientRect()
+  const top = host?.querySelector(':scope > .top')?.getBoundingClientRect().bottom ?? box.top
+  const below = [...(host?.querySelectorAll(':scope > .sheet, :scope > .sheet > .mini, :scope > .tabs') ?? [])]
+    .map((e) => e.getBoundingClientRect().top).filter((t) => t > box.top)
+  return { top: Math.max(0, top - box.top), bottom: Math.max(0, box.bottom - Math.min(box.bottom, ...below)) }
+}
+
+const SLIDE_MS = 300
+
+type Drawn = {
+  sig: string; obj: Any; el?: HTMLElement; shown?: LatLng; from?: LatLng; to?: LatLng; t0?: number; deg?: number
+  track?: Track; next?: Track; f0?: number; f1?: number; fShown?: number
+}
+
+/** 차 그림을 heading으로 돌린다. 359° → 1°를 한 바퀴 돌지 않게 가장 가까운 각도로 */
+function turn(d: Drawn, heading: number) {
+  const prev = d.deg ?? heading
+  const deg = prev + ((((heading - prev) % 360) + 540) % 360) - 180
+  if (d.deg !== undefined && Math.abs(deg - d.deg) < 0.5) return
+  d.deg = deg
+  const svg = d.el?.querySelector<SVGElement>('.van-top')
+  if (svg) svg.style.transform = `rotate(${deg}deg)`
+}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any
@@ -68,21 +116,31 @@ export default function MapView({ features, fit, fitKey, padBottom }: Props) {
   const [maps, setMaps] = useState<Any | null | undefined>(undefined) // undefined = 불러오는 중, null = 실패
   const map = useRef<Any>(null)
   // obj = 카카오 객체, el = 표시 DOM, shown/from/to/t0 = 부드럽게 옮기는 중인 위치, deg = 지금 돌린 각도
-  const drawn = useRef(new Map<string, { sig: string; obj: Any; el?: HTMLElement; shown?: LatLng; from?: LatLng; to?: LatLng; t0?: number; deg?: number }>())
+  // track/f0/f1/fShown = 도로 구간 위에서 옮기는 중 (차)
+  const drawn = useRef(new Map<string, Drawn>())
 
-  // 차와 나는 틱(0.25초) 사이를 0.3초 동안 이어 그려 미끄러지듯 움직인다. 멀리 튀면 바로 옮긴다
+  // 차와 나는 틱(0.25초) 사이를 0.3초 동안 이어 그려 미끄러지듯 움직인다. 차는 직선이 아니라 도로 위를 따라간다. 멀리 튀면 바로 옮긴다
   useEffect(() => {
     if (!maps) return
     let raf = 0
     const frame = () => {
       const now = performance.now()
       for (const d of drawn.current.values()) {
-        if (!d.to || !d.from || d.t0 === undefined) continue
-        const k = Math.min(1, (now - d.t0) / 300)
-        const p = { lat: d.from.lat + (d.to.lat - d.from.lat) * k, lng: d.from.lng + (d.to.lng - d.from.lng) * k }
+        if (d.t0 === undefined) continue
+        const k = Math.min(1, (now - d.t0) / SLIDE_MS)
+        let p: LatLng
+        if (d.track && d.f0 !== undefined && d.f1 !== undefined) {
+          d.fShown = d.f0 + (d.f1 - d.f0) * k
+          const a = along(d.track.path, d.fShown)
+          p = a.pos
+          turn(d, a.heading)
+          if (k === 1 && d.next) Object.assign(d, { track: d.next, next: undefined, f0: 0, f1: d.next.f, fShown: 0, t0: now })
+        } else if (d.from && d.to) {
+          p = { lat: d.from.lat + (d.to.lat - d.from.lat) * k, lng: d.from.lng + (d.to.lng - d.from.lng) * k }
+          if (k === 1) d.from = d.to
+        } else continue
         d.obj.setPosition(new maps.LatLng(p.lat, p.lng))
         d.shown = p
-        if (k === 1) d.from = d.to
       }
       raf = requestAnimationFrame(frame)
     }
@@ -125,8 +183,9 @@ export default function MapView({ features, fit, fitKey, padBottom }: Props) {
           map: m,
           path: f.path.map((p) => new maps.LatLng(p.lat, p.lng)),
           strokeWeight: f.kind === 'route' ? 6 : 4,
-          strokeColor: f.kind === 'route' ? '#1D5CF0' : '#121826',
-          strokeOpacity: f.kind === 'route' ? 0.9 : 0.75,
+          strokeColor: f.kind === 'route' ? (f.muted ? '#9AA1AE' : '#1D5CF0') : '#121826',
+          strokeOpacity: f.kind === 'route' ? (f.muted ? 0.75 : 0.9) : 0.75,
+          zIndex: f.kind === 'route' && !f.muted ? 2 : 1,
           strokeStyle: f.kind === 'route' ? 'solid' : 'shortdot',
         }) })
         continue
@@ -149,33 +208,45 @@ export default function MapView({ features, fit, fitKey, padBottom }: Props) {
         live.set(f.id, d)
       }
       if (moving && d) {
-        const jump = !d.shown || Math.abs(d.shown.lat - f.pos.lat) + Math.abs(d.shown.lng - f.pos.lng) > 0.005
-        Object.assign(d, jump ? { from: f.pos, to: f.pos, shown: f.pos, t0: performance.now() } : { from: d.shown, to: f.pos, t0: performance.now() })
+        const now = performance.now()
+        const tr = f.kind === 'car' ? f.track : undefined
+        const far = !d.shown || Math.abs(d.shown.lat - f.pos.lat) + Math.abs(d.shown.lng - f.pos.lng) > 0.005
+        if (tr && d.track?.key === tr.key) {
+          // 같은 도로 구간: 보이는 자리에서 새 자리까지 길을 따라 (길 모양이 늦게 와도 같은 구간이면 이어서)
+          Object.assign(d, { track: tr, f0: d.fShown ?? tr.f, f1: Math.max(d.fShown ?? 0, tr.f), t0: now })
+        } else if (tr && d.track && !far) {
+          // 다음 구간이 시작됐다: 앞 구간 끝까지 마저 달린 뒤 넘어간다
+          if (d.f1 !== 1) Object.assign(d, { f0: d.fShown, f1: 1, t0: now })
+          d.next = tr
+        } else if (tr) {
+          // 쉬던 차가 출발하거나 처음 그릴 때: 가까우면 구간 처음부터, 멀면 그 자리로 바로
+          Object.assign(d, { track: tr, next: undefined, f0: far ? tr.f : 0, f1: tr.f, fShown: far ? tr.f : 0, t0: now })
+        } else {
+          Object.assign(d, { track: undefined, next: undefined }, far ? { from: f.pos, to: f.pos, shown: f.pos, t0: now } : { from: d.shown, to: f.pos, t0: now })
+        }
       }
-      if (f.kind === 'car' && f.heading !== undefined && d?.el) {
-        // 359° → 1°를 한 바퀴 돌지 않게 가장 가까운 각도로
-        const prev = d.deg ?? f.heading
-        const deg = prev + ((((f.heading - prev) % 360) + 540) % 360) - 180
-        d.deg = deg
-        const svg = d.el.querySelector<SVGElement>('.van-top')
-        if (svg) svg.style.transform = `rotate(${deg}deg)`
-      }
+      if (f.kind === 'car' && f.heading !== undefined && d && !d.track) turn(d, f.heading)
     }
     for (const [id, d] of live) if (!seen.has(id)) { d.obj.setMap(null); live.delete(id) }
   }, [maps, features])
 
-  // 단계가 바뀌면 보이는 범위 맞추기
+  // 단계가 바뀌면 보이는 범위 맞추기. 위 칩·아래 시트에 가리지 않는 부분 가운데에 둔다
   useEffect(() => {
     const m = map.current
-    if (!maps || !m || fit.length === 0) return
+    if (!maps || !m || fit.length === 0 || !box.current) return
     m.relayout()
+    const hid = covered(box.current)
     if (fit.length === 1) {
+      const at = new maps.LatLng(fit[0].lat, fit[0].lng)
       m.setLevel(3)
-      m.setCenter(new maps.LatLng(fit[0].lat, fit[0].lng))
+      m.setCenter(at)
+      const proj = m.getProjection()
+      const p = proj.containerPointFromCoords(at)
+      m.setCenter(proj.coordsFromContainerPoint(new maps.Point(p.x, p.y + (hid.bottom - hid.top) / 2)))
     } else {
       const b = new maps.LatLngBounds()
       for (const p of fit) b.extend(new maps.LatLng(p.lat, p.lng))
-      m.setBounds(b, 70, 40, padBottom + 30, 40)
+      m.setBounds(b, hid.top + 30, 40, hid.bottom + 30, 40)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [maps, fitKey])
@@ -222,9 +293,7 @@ function DrawnMap({ features, fit, padBottom }: { features: Feature[]; fit: LatL
         switch (f.kind) {
           case 'me':
             return <g key={i}><circle cx={x} cy={y} r={20} fill="#1D5CF0" opacity={0.15} /><circle cx={x} cy={y} r={8} fill="#1D5CF0" stroke="#fff" strokeWidth={3} /></g>
-          case 'rider':
-      return '<div class="mk-rider"><i></i></div>'
-    case 'radar':
+          case 'radar':
             return <g key={i}><circle cx={x} cy={y} r={70} fill="#1D5CF0" opacity={0.08} /><circle cx={x} cy={y} r={130} fill="none" stroke="#1D5CF0" opacity={0.35} /></g>
           case 'other':
             return <circle key={i} cx={x} cy={y} r={7} fill="#5A6272" />

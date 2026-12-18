@@ -9,8 +9,8 @@
   body { font-family: "Wanted Sans Variable", system-ui, sans-serif; background: #1B1E27; color: #E9ECF3; display: flex; gap: 40px; padding: 24px; height: 100vh; overflow: hidden; }
   button { font: inherit; cursor: pointer; }
   .stage { flex: none; position: relative; }
-  .phone { position: absolute; left: 0; top: 0; width: 390px; height: 844px; transform-origin: 0 0; border-radius: 46px; overflow: hidden; box-shadow: 0 0 0 12px #101014, 0 0 0 14px #3A3A44, 0 0 0 17px #1C1C22, 0 30px 70px rgba(0,0,0,.6); }
-  .phone iframe { width: 390px; height: 844px; border: 0; display: block; background: #fff; }
+  .phone { position: absolute; left: 0; top: 0; width: 393px; height: 852px; transform-origin: 0 0; border-radius: 55px; overflow: hidden; box-shadow: 0 0 0 12px #101014, 0 0 0 14px #3A3A44, 0 0 0 17px #1C1C22, 0 30px 70px rgba(0,0,0,.6); }
+  .phone iframe { width: 393px; height: 852px; border: 0; display: block; background: #fff; }
   .layer { position: absolute; inset: 0; }
   .layer.use { pointer-events: none; }
   .layer.pin { cursor: crosshair; }
@@ -79,9 +79,9 @@ let comments = [], mode = 'use', hold = false, screen = '', draft = null, hot = 
 // 화면 높이에 맞춰 폰을 줄인다
 let scale = 1
 function fit() {
-  scale = Math.min(1, (innerHeight - 48) / 844)
+  scale = Math.min(1, (innerHeight - 48) / 852)
   phone.style.transform = `scale(${scale})`
-  stage.style.width = 390 * scale + 'px'; stage.style.height = 844 * scale + 'px'
+  stage.style.width = 393 * scale + 'px'; stage.style.height = 852 * scale + 'px'
 }
 addEventListener('resize', fit); fit()
 
@@ -108,7 +108,7 @@ setInterval(() => {
 
 function targetAt(x, y) {
   const el = app.contentDocument?.elementFromPoint(x, y)
-  if (y < 50) return '상태 표시줄'
+  if (y < 54) return '상태 표시줄'
   if (!el) return ''
   const hit = el.closest('button, .noti, .sheet, .mini, .top, .tabs, .boot, .map') || el
   const txt = (el.innerText || el.getAttribute('aria-label') || '').trim() || (hit.innerText || '').trim()

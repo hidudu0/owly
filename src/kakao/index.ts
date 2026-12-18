@@ -1,6 +1,7 @@
 // 카카오 어댑터. 키가 없거나 Node에서 돌면 core 추정값으로 대신한다. 근거: docs/research.md 3장·4장
 // - 길찾기: /api/route (Vercel 함수가 서버의 KAKAO_REST_KEY로 카카오모빌리티 다중 경유지 길찾기를 부른다)
 // - 지도·장소 검색: JS SDK + VITE_KAKAO_JS_KEY (도메인에 잠긴 키라 번들에 넣어도 된다)
+// - 걷는 길: 카카오모빌리티에 도보 길찾기가 없어 OpenStreetMap 보행 경로(routing.openstreetmap.de, 키 없음)를 쓴다
 import { DEFAULT_CONFIG, type Config } from '../core/config.ts'
 import { cumKm, driveMin } from '../core/geo.ts'
 import type { LatLng, Place } from '../core/types.ts'
@@ -92,4 +93,15 @@ export async function searchPlaces(keyword: string): Promise<Place[]> {
       { rect: SEOUL_RECT },
     )
   })
+}
+
+/** 걷는 길 (보도·골목). 안 되면 직선 */
+export async function getWalk(from: LatLng, to: LatLng): Promise<LatLng[]> {
+  try {
+    const res = await fetch(`https://routing.openstreetmap.de/routed-foot/route/v1/foot/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`)
+    const c = ((await res.json()) as { routes: { geometry: { coordinates: [number, number][] } }[] }).routes[0].geometry.coordinates
+    return [from, ...c.map(([lng, lat]) => ({ lat, lng })), to]
+  } catch {
+    return [from, to]
+  }
 }

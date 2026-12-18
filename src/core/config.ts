@@ -14,6 +14,7 @@ export type Config = {
   driveKmh: number
   detourFactor: number // 직선거리 → 도로거리
   boardingGraceMin: number
+  dropDwellMin: number // 한 사람을 내려 주느라 서 있는 시간
   maxNoShows: number
   maxDetourMin: number // 새 승객을 태울 때 기존 승객이 늦어져도 되는 한도
   maxRideRatio: number // 내 탑승 시간 ≤ 직행 × 이 값 + 5분
@@ -53,6 +54,7 @@ export const DEFAULT_CONFIG: Config = {
   driveKmh: 30, // 가정. 카카오 경로가 있으면 그 값을 쓴다
   detourFactor: 1.3, // 가정
   boardingGraceMin: 2, // 확정: 차 도착 뒤 2분 대기
+  dropDwellMin: 0.5, // 가정: 내리고 문 닫는 30초 (앱에서 1.5초 멈춤)
   maxNoShows: 3, // 확정: 30일에 3회면 7일 정지 (데모는 3회면 막는다)
   maxDetourMin: 15, // 확정: 누구의 차 안 시간도 15분 넘게 늘지 않는 사람끼리 묶는다
   maxRideRatio: 1.5, // 가정

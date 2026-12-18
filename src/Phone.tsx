@@ -1,5 +1,6 @@
 // PC에서는 화면 가운데 아이폰을 그리고, 홈 화면의 Owly 아이콘을 눌러 앱을 연다.
 // 폰(좁은 화면)에서는 틀 없이 앱만 띄운다. ?embed = 피드백 모드용: 아이폰 화면만 (몸체는 feedback.html이 그린다)
+// 치수는 iPhone 15·16 (393×852pt): 위 안전 영역 59, 상태 표시줄 54, 아래 34, 다이내믹 아일랜드 126×37 (위에서 11)
 import { Search } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
@@ -8,8 +9,8 @@ import App from './App.tsx'
 const EMBED = new URLSearchParams(location.search).has('embed')
 const WIDE = '(min-width: 640px) and (min-height: 600px)'
 const sizeFor = () => {
-  const h = Math.min(844, Math.max(620, window.innerHeight - 90))
-  return { h, w: Math.round((h * 390) / 844) }
+  const h = Math.min(852, Math.max(620, window.innerHeight - 90))
+  return { h, w: Math.round((h * 393) / 852) }
 }
 
 export default function Phone() {
@@ -26,13 +27,13 @@ export default function Phone() {
 }
 
 type State = 'home' | 'launch' | 'app' | 'closing'
+const EASE = 'cubic-bezier(.3,.8,.2,1)'
 
 function Device({ embed = false }: { embed?: boolean }) {
   const [size, setSize] = useState(sizeFor)
   const [state, setState] = useState<State>('home')
   const [clock, setClock] = useState('1:05')
-  const [from, setFrom] = useState<CSSProperties | null>(null)
-  const [grow, setGrow] = useState(false)
+  const [zoom, setZoom] = useState<{ style: CSSProperties; cut: number; w: number } | null>(null)
   const screen = useRef<HTMLDivElement>(null)
   const icon = useRef<HTMLSpanElement>(null)
 
@@ -42,18 +43,24 @@ function Device({ embed = false }: { embed?: boolean }) {
     return () => removeEventListener('resize', on)
   }, [])
 
-  // 아이콘 자리에서 화면 전체로 커지며 열린다 (0.42초). 다 커지면 앱이 첫 화면(로고)부터 돈다
+  // 실제 아이폰처럼 앱 화면이 아이콘 자리에서 커진다. 앱은 처음부터 떠 있어서 첫 화면(로고)이 그대로 커지고, 아이콘은 그 위에서 사라진다
   const open = () => {
     const s = screen.current!.getBoundingClientRect()
     const r = icon.current!.getBoundingClientRect()
-    setFrom({ top: r.top - s.top, left: r.left - s.left, width: r.width, height: r.height })
-    setGrow(false)
+    const k = r.width / s.width
+    const cut = (s.height - s.width) / 2 // 화면 가운데 정사각형만 아이콘 크기로 보인다
+    setZoom({
+      cut, w: s.width,
+      style: { transformOrigin: '0 0', transform: `translate(${r.left - s.left}px, ${r.top - s.top - cut * k}px) scale(${k})`, clipPath: `inset(${cut}px 0px round ${15 / k}px)` },
+    })
     setState('launch')
-    setTimeout(() => setState('app'), 440)
+    setTimeout(() => { setState('app'); setZoom(null) }, 480)
   }
   useLayoutEffect(() => {
     if (state !== 'launch') return
-    const id = requestAnimationFrame(() => requestAnimationFrame(() => setGrow(true)))
+    const id = requestAnimationFrame(() => requestAnimationFrame(() => setZoom((z) => z && {
+      ...z, style: { transformOrigin: '0 0', transform: 'none', clipPath: 'inset(0px 0px round 55px)', transition: `transform .45s ${EASE}, clip-path .45s ${EASE}` },
+    })))
     return () => cancelAnimationFrame(id)
   }, [state])
   const close = () => {
@@ -63,11 +70,11 @@ function Device({ embed = false }: { embed?: boolean }) {
   }
 
   const shown = (
-    <div className={`screen ${embed ? 'embed' : ''}`} ref={screen} style={{ '--st': '50px', '--sb': '22px' } as CSSProperties}>
+    <div className={`screen ${embed ? 'embed' : ''}`} ref={screen} style={{ '--st': '59px', '--sb': '34px' } as CSSProperties}>
       {(state === 'home' || state === 'launch') && (
-        <div className="home-scr" data-screen="iphone-home">
+        <div className="home-scr" data-screen={state === 'home' ? 'iphone-home' : undefined}>
           <div className="icons">
-            <button className="app-btn" onClick={open} aria-label="Owly 열기" style={state === 'launch' ? { visibility: 'hidden' } : undefined}>
+            <button className="app-btn" onClick={open} aria-label="Owly 열기">
               <span ref={icon} className="app-icon big"><img src="/img/olly-lantern.png" alt="" /></span>
               <span className="lbl">Owly</span>
             </button>
@@ -75,18 +82,18 @@ function Device({ embed = false }: { embed?: boolean }) {
           <div className="spot-search"><Search size={13} />검색</div>
         </div>
       )}
-      {(state === 'app' || state === 'closing') && (
-        <div className={`app-wrap ${state === 'closing' ? 'closing' : ''}`}><App onClock={setClock} /></div>
-      )}
-      {state === 'launch' && from && (
-        <div className={`launch ${grow ? 'grow' : ''}`} style={grow ? undefined : from}><img src="/img/olly-lantern.png" alt="" /></div>
+      {state !== 'home' && (
+        <div className={`app-wrap ${state === 'closing' ? 'closing' : ''}`} style={zoom?.style}>
+          <App onClock={setClock} />
+          {zoom && <span className="app-icon launch-icon" style={{ top: zoom.cut, height: zoom.w }}><img src="/img/olly-lantern.png" alt="" /></span>}
+        </div>
       )}
       <div className="status" aria-hidden="true">
-        <span className="time">{clock}</span>
-        <span className="sicons">
-          <svg width="18" height="12" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1" /><rect x="5" y="5.5" width="3" height="6.5" rx="1" /><rect x="10" y="3" width="3" height="9" rx="1" /><rect x="15" y="0" width="3" height="12" rx="1" /></svg>
-          <svg width="16" height="12" viewBox="0 0 16 12"><path d="M8 2.2c2.4 0 4.6.9 6.2 2.5l1.2-1.2A10.4 10.4 0 0 0 8 .5 10.4 10.4 0 0 0 .6 3.5l1.2 1.2A8.7 8.7 0 0 1 8 2.2Zm0 3.4c1.5 0 2.8.6 3.8 1.5L13 5.9A7 7 0 0 0 8 3.9a7 7 0 0 0-5 2l1.2 1.2c1-.9 2.3-1.5 3.8-1.5Zm0 3.4c.6 0 1.1.2 1.5.6L8 11.1 6.5 9.6c.4-.4.9-.6 1.5-.6Z" /></svg>
-          <svg width="27" height="13" viewBox="0 0 27 13"><rect x=".5" y=".5" width="23" height="12" rx="3.5" fill="none" stroke="currentColor" opacity=".4" /><rect x="2" y="2" width="17" height="9" rx="2" /><path d="M25 4.5v4c.8-.3 1.3-1.1 1.3-2s-.5-1.7-1.3-2Z" opacity=".5" /></svg>
+        <span className="ear"><span className="time">{clock}</span></span>
+        <span className="ear">
+          <svg width="18" height="12" viewBox="0 0 18 12"><rect x="0" y="7.5" width="3.2" height="4.5" rx="1" /><rect x="4.7" y="5.2" width="3.2" height="6.8" rx="1" /><rect x="9.4" y="2.8" width="3.2" height="9.2" rx="1" /><rect x="14.1" y="0" width="3.2" height="12" rx="1" /></svg>
+          <svg width="16" height="12" viewBox="0 0 15.3 11.2"><path stroke="currentColor" strokeWidth=".7" strokeLinejoin="round" d="M7.65 10.60L5.28 8.31A3.3 3.3 0 0 1 10.02 8.31ZM2.54 5.67A7.1 7.1 0 0 1 12.76 5.67L11.25 7.13A5 5 0 0 0 4.05 7.13ZM0.02 3.24A10.6 10.6 0 0 1 15.28 3.24L13.98 4.49A8.8 8.8 0 0 0 1.32 4.49Z" /></svg>
+          <svg width="27" height="13" viewBox="0 0 27 13"><rect x=".5" y=".5" width="23.5" height="12" rx="3.8" fill="none" stroke="currentColor" opacity=".35" /><rect x="2" y="2" width="16.5" height="9" rx="2.2" /><path d="M25.4 4.4v4.2c.9-.4 1.4-1.2 1.4-2.1s-.5-1.7-1.4-2.1Z" opacity=".4" /></svg>
         </span>
       </div>
       <span className="island" />

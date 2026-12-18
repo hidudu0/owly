@@ -1,8 +1,8 @@
 // Owly 승객 앱. 05_UI_시안 A(지도 중심)를 옮겼다. 화면은 myView(world) 하나만 보고 그린다.
 import {
   BadgeCheck, ChevronLeft, ChevronRight, CircleCheck, CircleDot, CreditCard, FileText, Footprints, Gift, Grid3x3, Headphones,
-  House, MapPin, Menu, MicOff, Moon, Navigation, Phone, PhoneOff, Receipt, Search, Settings, Share2, ShieldCheck, Siren, Star,
-  Ticket, User, Users, Volume2, X,
+  House, MapPin, Menu, MicOff, Moon, Navigation, Phone, PhoneOff, Receipt, Search, Settings, Share2, ShieldCheck, Siren, Sparkles, Star,
+  Store, Ticket, User, Users, Volume2, X,
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
@@ -11,8 +11,8 @@ import type { Action, LatLng, Min, MyView, Place, SafetyTag, World } from './cor
 import destinations from './data/destinations.hongdae.json'
 import hotspots from './data/hotspots.json'
 import spots from './data/spots.hongdae.json'
-import { getRoute, searchPlaces } from './kakao/index.ts'
-import MapView, { VAN_SVG, type Feature } from './MapView.tsx'
+import { getRoute, getWalk, searchPlaces } from './kakao/index.ts'
+import MapView, { VAN_SVG, along, type Feature, type Track } from './MapView.tsx'
 import type { DestinationPool, Spot } from './core/index.ts'
 
 const HOT = hotspots[0]
@@ -22,6 +22,8 @@ const SPEED = 20 // 1초 = 20초
 const SEARCH_BOOST = 3 // 같이 갈 사람 찾는 동안은 3배 (7분 = 7초). 시연이 늘어지지 않게
 const TICK_MS = 250
 const BOARDING_SLOW = 0.25 // 차가 와서 기다리는 2분은 4배 천천히 (24초). 숫자가 훅훅 줄지 않게
+const WALK_SLOW = 0.5 // 걷는 동안은 2배 천천히 (250m = 약 22초)
+const REAL_TIME = new Set<MyView['tag']>(['idle', 'quote', 'noService']) // 홈에서는 실제 시간대로: 시계와 차가 진짜 속도로 간다
 const PRESETS: Place[] = [
   { name: '집 · 연희동', pos: { lat: 37.5683, lng: 126.9312 } },
   { name: '망원동', pos: { lat: 37.5556, lng: 126.9015 } },
@@ -50,30 +52,19 @@ const mmss = (sec: number) => {
 type Leg = NonNullable<ReturnType<typeof vehiclePins>[number]['leg']>
 const roads = new Map<string, LatLng[] | 'wait'>()
 const legKey = (l: Leg) => `${l.from.lat.toFixed(5)},${l.from.lng.toFixed(5)}>${l.to.lat.toFixed(5)},${l.to.lng.toFixed(5)}`
-const bearing = (a: LatLng, b: LatLng) =>
-  (Math.atan2((b.lng - a.lng) * Math.cos((a.lat * Math.PI) / 180), b.lat - a.lat) * 180) / Math.PI
-function onRoad(l: Leg): { pos: LatLng; heading: number } {
+function onRoad(l: Leg): { pos: LatLng; heading: number; track: Track } {
   const key = legKey(l)
-  let path = roads.get(key)
+  const path = roads.get(key)
   if (path === undefined) {
     roads.set(key, 'wait')
     getRoute([l.from, l.to]).then((r) => roads.set(key, r.path.length > 1 ? r.path : [l.from, l.to]))
   }
-  const pts = Array.isArray(path) ? path : [l.from, l.to]
-  const kx = Math.cos((l.from.lat * Math.PI) / 180)
-  const seg = pts.slice(1).map((p, i) => Math.hypot(p.lat - pts[i].lat, (p.lng - pts[i].lng) * kx))
-  let left = Math.max(0, Math.min(1, l.k)) * seg.reduce((a, b) => a + b, 0)
-  for (let i = 0; i < seg.length; i++) {
-    if (left <= seg[i] || i === seg.length - 1) {
-      const t = seg[i] ? Math.min(1, left / seg[i]) : 1
-      const a = pts[i], b = pts[i + 1]
-      return { pos: { lat: a.lat + (b.lat - a.lat) * t, lng: a.lng + (b.lng - a.lng) * t }, heading: bearing(a, b) }
-    }
-    left -= seg[i]
-  }
-  return { pos: l.to, heading: bearing(l.from, l.to) }
+  // 도로 모양이 오기 전에는 구간 처음에 서 있는다 (직선으로 가다 도로로 튀지 않게)
+  const track = Array.isArray(path) ? { key, path, f: Math.max(0, Math.min(1, l.k)) } : { key, path: [l.from, l.to], f: 0 }
+  return { ...along(track.path, track.f), track }
 }
 const lastHeading = new Map<string, number>()
+const lastPos = new Map<string, LatLng>() // 내려 주느라 멈춘 차는 달리던 도로 위 자리에 그대로 둔다
 // 쉬는 차는 홍대 근처 지하철 출구 승차 지점(큰길)에 세운다. 위치와 방향은 그 지점에서 출발하는 도로의 첫 구간
 const PARK = (spots as Spot[]).filter((s) => s.name.includes('출구')).map((s) => s.pos)
   .sort((a, b) => Math.hypot(a.lat - HOT.center.lat, a.lng - HOT.center.lng) - Math.hypot(b.lat - HOT.center.lat, b.lng - HOT.center.lng))
@@ -91,11 +82,28 @@ function newWorld(origin: Place, dest: Place): World {
 
 type Boot = 'logo' | 'ad' | 'fold' | 'home' | 'closed'
 type PageId = 'history' | 'benefits' | 'me' | 'pay' | 'safety' | 'rules' | 'help'
-type Past = { date: string; from: string; to: string; fare: number; saved: number }
+// 데모의 오늘 = 2026-12-19 (토). 앱 시각(분)은 이날 00:00부터 센다
+const TODAY = new Date(2026, 11, 19).getTime()
+type Past = { at: Date; kind: 'ride' | 'cancel'; from: string; to: string; fare: number; saved: number }
+const past = (d: string, kind: Past['kind'], from: string, to: string, fare: number, saved = 0): Past => ({ at: new Date(d), kind, from, to, fare, saved })
 const PAST: Past[] = [
-  { date: '12.13 (토) 01:24', from: '홍대입구역 8번 출구', to: '연희동', fare: 3_000, saved: 4_000 },
-  { date: '12.06 (토) 02:05', from: '상수역 1번 출구', to: '망원동', fare: 3_000, saved: 3_800 },
+  past('2026-12-13T01:24', 'ride', '홍대입구역 8번 출구', '연희동', 3_000, 4_000),
+  past('2026-12-12T00:52', 'ride', '홍대입구역 1번 출구', '망원동', 3_000, 3_600),
+  past('2026-12-06T02:05', 'ride', '상수역 2번 출구', '망원동', 3_000, 3_800),
+  past('2026-12-05T01:40', 'cancel', '홍대입구역 8번 출구', '연희동', 1_500),
+  past('2026-11-29T01:12', 'ride', '합정역 2번 출구', '상암동', 4_000, 9_700),
+  past('2026-11-22T00:47', 'ride', '홍대입구역 8번 출구', '연희동', 3_000, 4_000),
+  past('2026-11-15T01:58', 'ride', '상수역 4번 출구', '아현동', 3_000, 4_300),
+  past('2026-11-08T02:20', 'ride', '홍대입구역 3번 출구', '응암동', 3_700, 8_900),
+  past('2026-11-01T01:31', 'ride', '홍대입구역 8번 출구', '연희동', 3_000, 4_000),
+  past('2026-10-25T00:58', 'ride', '합정역 1번 출구', '망원동', 3_000, 3_500),
 ]
+const DAYS = '일월화수목금토'
+const when = (d: Date) => d.getTime() >= TODAY
+  ? `오늘 ${clock((d.getTime() - TODAY) / 60_000)}`
+  : `${d.getMonth() + 1}.${String(d.getDate()).padStart(2, '0')} (${DAYS[d.getDay()]}) ${clock(d.getHours() * 60 + d.getMinutes())}`
+// 서울시 지원 (06 최종안): 차 1대 시간당 37,500원 ÷ 탄 인원 − 평균 요금 5,917원. 4명이면 1명당 3,458원, 6.3명부터 0원
+const subsidyFor = (riders: number) => (riders > 0 ? Math.max(0, Math.round(37_500 / riders - 5_917)) : 0)
 const TABS: [PageId | null, string, typeof House][] = [[null, '홈', House], ['history', '이용내역', Receipt], ['benefits', '혜택', Gift], ['me', '내 정보', User]]
 
 /** onClock: 아이폰 틀(Phone.tsx)의 상태 표시줄 시계를 앱 안 시각에 맞춘다 */
@@ -125,7 +133,7 @@ export default function App({ onClock }: { onClock?: (t: string) => void } = {})
       if (bootMs === 5750) setBoot((s) => (s === 'fold' ? 'home' : s))
       setW((cur) => {
         const tag = myView(cur).tag
-        const boost = tag === 'searching' ? SEARCH_BOOST : tag === 'boarding' ? BOARDING_SLOW : 1
+        const boost = tag === 'searching' ? SEARCH_BOOST : tag === 'boarding' ? BOARDING_SLOW : tag === 'walking' ? WALK_SLOW : REAL_TIME.has(tag) ? 1 / SPEED : 1
         let n = reduce(cur, { type: 'tick', dtMin: (SPEED * boost * TICK_MS) / 60000 })
         if (n.sim.me.tag === 'quote') n = reduce(n, { type: 'search', origin: ask.current.origin.pos, dest: ask.current.dest })
         return n
@@ -148,26 +156,40 @@ export default function App({ onClock }: { onClock?: (t: string) => void } = {})
   const trip = me && 'tripId' in me.status ? w.trips[me.status.tripId] : undefined
   const cars = vehiclePins(w).map((c) => {
     const parked = !c.leg && Math.abs(c.pos.lat - HOT.center.lat) + Math.abs(c.pos.lng - HOT.center.lng) < 1e-6
-    if (!c.leg && !parked) return { ...c, heading: lastHeading.get(c.id) ?? 0 }
+    if (!c.leg && !parked) return { ...c, pos: lastPos.get(c.id) ?? c.pos, heading: lastHeading.get(c.id) ?? 0 }
     const r = onRoad(c.leg ?? { from: PARK[(Number(c.id.slice(1)) - 1) % PARK.length], to: HOT.center, k: 0 })
     lastHeading.set(c.id, r.heading)
-    return { ...c, pos: r.pos, heading: r.heading }
+    lastPos.set(c.id, r.pos)
+    return { ...c, pos: r.pos, heading: r.heading, track: r.track }
   })
 
   // 걸어가는 나: 매칭된 순간부터 승차 지점까지 걷는 속도대로 움직인다
-  const walkFrom = useRef<{ trip: string; at: Min } | null>(null)
+  const walkFrom = useRef<{ trip: string; at: Min; min?: number } | null>(null)
   if (v.tag === 'walking' && trip && walkFrom.current?.trip !== trip.id) walkFrom.current = { trip: trip.id, at: w.now }
-  const walked = v.tag === 'boarding' ? 1 : v.tag === 'walking' && walkFrom.current ? Math.min(1, (w.now - walkFrom.current.at) / Math.max(0.1, v.walkMin)) : 0
-  const mePos = v.tag === 'walking' || v.tag === 'boarding'
-    ? { lat: origin.pos.lat + (v.spot.pos.lat - origin.pos.lat) * walked, lng: origin.pos.lng + (v.spot.pos.lng - origin.pos.lng) * walked }
-    : origin.pos
+  // 차가 먼저 와도(탑승 대기) 나는 순간 이동하지 않고 마저 걷는다
+  const walkMinutes = v.tag === 'walking' ? v.walkMin : walkFrom.current?.min ?? 0
+  if (v.tag === 'walking' && walkFrom.current) walkFrom.current.min = v.walkMin
+  const walked = (v.tag === 'walking' || v.tag === 'boarding') && walkFrom.current ? Math.min(1, (w.now - walkFrom.current.at) / Math.max(0.1, walkMinutes)) : 0
+  // 걷는 길은 보행 경로(골목·보도)를 따라간다
+  const spot = v.tag === 'walking' || v.tag === 'boarding' ? v.spot : null
+  const [walk, setWalk] = useState<{ trip: string; path: LatLng[] } | null>(null)
+  useEffect(() => {
+    if (!spot || !trip || walk?.trip === trip.id) return
+    setWalk({ trip: trip.id, path: [origin.pos, spot.pos] })
+    getWalk(origin.pos, spot.pos).then((path) => setWalk({ trip: trip.id, path }))
+  }, [spot, trip, walk, origin.pos])
+  const walkPath = spot ? (walk?.trip === trip?.id ? walk!.path : [origin.pos, spot.pos]) : []
+  const mePos = spot ? along(walkPath, walked).pos : origin.pos
 
   // 결제가 되면 아이폰 알림처럼 위에서 내려온다
   const [noti, setNoti] = useState<{ id: number; title: string; body: string } | null>(null)
   const notify = (title: string, body: string) => setNoti({ id: Date.now(), title, body })
   const cancelFee = v.tag === 'cancelled' ? v.fee : 0
+  // 결제 알림은 화면이 바뀌고 0.5초 뒤에 (실제 결제 승인처럼 한 박자 늦게)
   useEffect(() => {
-    if (v.tag === 'cancelled' && v.fee > 0) notify('결제 완료', `${v.reason === 'noShow' ? '노쇼 요금' : '늦은 취소 요금'} ${won(v.fee)}이 결제됐어요 · 신한카드 ••12`)
+    if (v.tag !== 'cancelled' || v.fee <= 0) return
+    const t = setTimeout(() => notify('결제 완료', `${v.reason === 'noShow' ? '노쇼 요금' : '늦은 취소 요금'} ${won(v.fee)}이 결제됐어요 · 신한카드 ••12`), 500)
+    return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [v.tag, cancelFee])
 
@@ -183,13 +205,14 @@ export default function App({ onClock }: { onClock?: (t: string) => void } = {})
   const receipt = v.tag === 'arrived' ? v.receipt : null
   useEffect(() => {
     if (!receipt) return
-    notify('결제 완료', `${short(ask.current.dest.name)}까지 ${won(receipt.fare)} 결제됐어요 · 신한카드 ••12`)
-    setHistory((h) => [{ date: `오늘 ${clock(receipt.boardAt)}`, from: receipt.spotName, to: short(ask.current.dest.name), fare: receipt.fare, saved: Math.max(0, receipt.soloTaxiFare - receipt.fare) }, ...h])
+    const t = setTimeout(() => notify('결제 완료', `${short(ask.current.dest.name)}까지 ${won(receipt.fare)} 결제됐어요 · 신한카드 ••12`), 500)
+    setHistory((h) => [{ at: new Date(TODAY + receipt.boardAt * 60_000), kind: 'ride', from: receipt.spotName, to: short(ask.current.dest.name), fare: receipt.fare, saved: Math.max(0, receipt.soloTaxiFare - receipt.fare) }, ...h])
+    return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [receipt?.dropAt])
 
-  const { features, fit, fitKey } = useMemo(() => mapFor(v, w, trip, route?.trip === trip?.id ? route?.path : undefined, cars, origin.pos, mePos, dest),
-    [v, w, trip, route, cars, origin, mePos, dest])
+  const { features, fit, fitKey } = useMemo(() => mapFor(v, w, trip, route?.trip === trip?.id ? route?.path : undefined, cars, origin.pos, mePos, dest, walkPath),
+    [v, w, trip, route, cars, origin, mePos, dest, walkPath])
 
   const hhmm = clock(w.now).replace(/^0/, '')
   useEffect(() => { onClock?.(hhmm) }, [hhmm, onClock])
@@ -202,7 +225,8 @@ export default function App({ onClock }: { onClock?: (t: string) => void } = {})
   const go = (p: PageId | null) => { setOverlay(null); setPage(p) }
   return (
     <div className={`app ${showTabs ? 'with-tabs' : ''}`} data-screen={screen} data-dark={boot === 'logo' || boot === 'ad' || overlay === 'call' ? '' : undefined}>
-      <MapView features={features} fit={fit} fitKey={fitKey} padBottom={SHEET_H[v.tag] ?? 320} />
+      {/* 홈 배너가 생기거나 닫히면 다시 맞춘다: 내 위치가 늘 보이는 지도 가운데에 */}
+      <MapView features={features} fit={fit} fitKey={fitKey + (onHome && boot === 'home' ? '-banner' : '')} padBottom={SHEET_H[v.tag] ?? 320} />
       <Top v={v} walkLeft={1 - walked} cars={cars.length} onBack={() => send({ type: 'cancel' })} onMenu={() => setOverlay('menu')} />
       <div className="sheet">
         {onHome && (boot === 'fold' || boot === 'home') && (
@@ -213,7 +237,7 @@ export default function App({ onClock }: { onClock?: (t: string) => void } = {})
           </div>
         )}
         <Sheet v={v} origin={origin} dest={dest} onPickOrigin={() => setPicking('origin')} onPick={() => setPicking('dest')}
-          onCall={() => setOverlay('call')} onNav={() => setOverlay('nav')} walkLeft={1 - walked} send={send} home={home} stars={stars} setStars={setStars} />
+          onCall={() => setOverlay('call')} onNav={() => setOverlay('nav')} walkLeft={1 - walked} send={send} home={home} stars={stars} setStars={setStars} riders={trip?.riderIds.length ?? 0} />
       </div>
       {page && <Page id={page} history={history} onBack={() => setPage(null)} go={go} tabbed={showTabs} notify={notify} />}
       {showTabs && (
@@ -226,7 +250,7 @@ export default function App({ onClock }: { onClock?: (t: string) => void } = {})
       {picking && <Picker mode={picking} onPick={pick} onClose={() => setPicking(null)} />}
       {overlay === 'menu' && <Drawer go={go} onClose={() => setOverlay(null)} />}
       {overlay === 'call' && (v.tag === 'walking' || v.tag === 'boarding') && <CallScreen vehicle={v.vehicle} onEnd={() => setOverlay(null)} />}
-      {overlay === 'nav' && v.tag === 'walking' && <NavScreen from={mePos} v={v} onClose={() => setOverlay(null)} />}
+      {overlay === 'nav' && v.tag === 'walking' && <NavScreen from={mePos} path={walkPath} v={v} onClose={() => setOverlay(null)} />}
       {(boot === 'logo' || boot === 'ad' || boot === 'fold') && <Splash stage={boot} />}
       {noti && <Noti key={noti.id} title={noti.title} body={noti.body} onDone={() => setNoti(null)} />}
     </div>
@@ -235,10 +259,12 @@ export default function App({ onClock }: { onClock?: (t: string) => void } = {})
 
 const SHEET_H: Partial<Record<MyView['tag'], number>> = { quote: 400, searching: 300, walking: 350, boarding: 350, onboard: 300, arrived: 500 }
 
-function mapFor(v: MyView, w: World, trip: World['trips'][string] | undefined, routePath: LatLng[] | undefined, cars: (ReturnType<typeof vehiclePins>[number] & { heading: number })[], origin: LatLng, mePos: LatLng, dest: Place) {
+type Car = ReturnType<typeof vehiclePins>[number] & { heading: number; track?: Track }
+function mapFor(v: MyView, w: World, trip: World['trips'][string] | undefined, routePath: LatLng[] | undefined, cars: Car[], origin: LatLng, mePos: LatLng, dest: Place, walkPath: LatLng[]) {
   const f: Feature[] = []
   const myCar = cars.find((c) => c.id === trip?.vehicleId)
-  const carsAll = () => cars.forEach((c) => f.push({ id: `car-${c.id}`, kind: 'car', pos: c.pos, heading: c.heading, mine: c.id === trip?.vehicleId }))
+  const car = (c: Car): Feature => ({ id: `car-${c.id}`, kind: 'car', pos: c.pos, heading: c.heading, track: c.track, mine: c.id === trip?.vehicleId })
+  const carsAll = () => cars.forEach((c) => f.push(car(c)))
   switch (v.tag) {
     case 'searching': {
       f.push({ id: 'radar', kind: 'radar', pos: origin })
@@ -251,20 +277,25 @@ function mapFor(v: MyView, w: World, trip: World['trips'][string] | undefined, r
     }
     case 'walking':
     case 'boarding': {
-      f.push({ id: 'walk', kind: 'walk', path: [mePos, v.spot.pos] })
-      if (myCar) f.push({ id: `car-${myCar.id}`, kind: 'car', pos: myCar.pos, heading: myCar.heading, mine: true })
+      f.push({ id: 'walk', kind: 'walk', path: walkPath })
+      if (myCar) f.push(car(myCar))
       f.push({ id: 'spot', kind: 'spot', pos: v.spot.pos, label: '여기서 타요' })
       f.push({ id: 'me', kind: 'me', pos: mePos })
       return { features: f, fit: [origin, v.spot.pos], fitKey: `walk-${v.spot.id}` }
     }
     case 'onboard': {
       const path = routePath ?? [trip!.spot.pos, ...trip!.dropOrder.map((id) => w.riders[id].request.dest.pos)]
-      f.push({ id: 'route', kind: 'route', path })
+      // 내가 내리는 곳까지는 파랗게, 그 뒤로 다른 사람을 내려 주러 가는 길은 회색
+      const mine = trip!.dropOrder.map((id) => w.riders[id]).find((r) => r.isMe)!.request.dest.pos
+      const gap = (p: LatLng) => Math.hypot(p.lat - mine.lat, p.lng - mine.lng)
+      const cut = path.reduce((best, p, i) => (gap(p) < gap(path[best]) ? i : best), 0)
+      f.push({ id: 'route', kind: 'route', path: path.slice(0, cut + 1) })
+      if (cut < path.length - 1) f.push({ id: 'route-rest', kind: 'route', path: path.slice(cut), muted: true })
       for (const id of trip?.dropOrder ?? []) {
         const r = w.riders[id]
         f.push(r.isMe ? { id: 'dest', kind: 'dest', pos: r.request.dest.pos } : { id: `drop-${id}`, kind: 'other', pos: r.request.dest.pos })
       }
-      if (myCar) f.push({ id: `car-${myCar.id}`, kind: 'car', pos: myCar.pos, heading: myCar.heading, mine: true })
+      if (myCar) f.push(car(myCar))
       return { features: f, fit: path, fitKey: `ride-${trip?.id}-${path.length}` }
     }
     case 'arrived':
@@ -300,10 +331,10 @@ const Verified = () => <span className="verified"><BadgeCheck size={15} fill="va
 
 type SheetProps = {
   v: MyView; origin: Place; dest: Place; onPickOrigin: () => void; onPick: () => void; onCall: () => void; onNav: () => void; walkLeft: number
-  send: (...a: Action[]) => void; home: () => void; stars: number; setStars: (n: number) => void
+  send: (...a: Action[]) => void; home: () => void; stars: number; setStars: (n: number) => void; riders: number
 }
 
-function Sheet({ v, origin, dest, onPickOrigin, onPick, onCall, onNav, walkLeft, send, home, stars, setStars }: SheetProps) {
+function Sheet({ v, origin, dest, onPickOrigin, onPick, onCall, onNav, walkLeft, send, home, stars, setStars, riders }: SheetProps) {
   switch (v.tag) {
     case 'idle':
     case 'quote':
@@ -422,7 +453,7 @@ function Sheet({ v, origin, dest, onPickOrigin, onPick, onCall, onNav, walkLeft,
             <div className="row sp"><span className="sm">결제 금액</span><b style={{ fontSize: 18 }}>{won(r.fare)}</b></div>
             <div className="row sp sm sub" style={{ marginTop: 4 }}><span>거리 {r.km.toFixed(1)}km</span><span>{r.distanceFare > 0 ? `기본 ${won(r.baseFare)} + 거리 ${won(r.distanceFare)}` : '기본요금 (4km까지)'}</span></div>
             <div className="row sp sm sub" style={{ marginTop: 4 }}><span>홍대 {clock(r.boardAt)} → {short(dest.name)} {clock(r.dropAt)}</span><span>카드 ••12</span></div>
-            <div className="row sp sm sub" style={{ marginTop: 4 }}><span>서울시 지원</span><span>{r.subsidy > 0 ? won(r.subsidy) : '없음'}</span></div>
+            <div className="row sp sm sub" style={{ marginTop: 4 }}><span>서울시 심야 귀가 지원 · {riders}명 탑승</span><span>{subsidyFor(riders) > 0 ? won(subsidyFor(riders)) : '없음 (6.3명 이상)'}</span></div>
           </div>
           <p className="rate">이번 이동은 어땠나요?</p>
           <div className="row stars">
@@ -530,7 +561,6 @@ function Drawer({ go, onClose }: { go: (p: PageId) => void; onClose: () => void 
         {MENU.map(([id, label, Icon]) => (
           <button key={id} className="hit" onClick={() => go(id)}><Icon size={19} color="var(--sub)" /><span className="grow">{label}</span><ChevronRight size={18} color="var(--sub)" /></button>
         ))}
-        <p className="credit">Owly · 막차 끊겨도, Owly<br />Made by <b>CRAVE</b></p>
       </aside>
     </div>
   )
@@ -549,27 +579,9 @@ function Toggle({ label, sub, on: init }: { label: string; sub: string; on: bool
 }
 
 function Page({ id, history, onBack, go, tabbed, notify }: { id: PageId; history: Past[]; onBack: () => void; go: (p: PageId) => void; tabbed: boolean; notify: (t: string, b: string) => void }) {
-  const savedSum = history.reduce((s, h) => s + h.saved, 0)
   const body: Record<PageId, ReactNode> = {
-    history: (
-      <>
-        <div className="card soft"><span className="sm sub">이번 달 택시 대신 아낀 돈</span><b className="big ac">{won(savedSum)}</b></div>
-        {history.map((h, i) => (
-          <div key={i} className="trip">
-            <div className="row sp sm sub"><span>{h.date}</span><span>같이 타기 · 카드 ••12</span></div>
-            <div className="row sp"><b>{h.from} → {h.to}</b><b>{won(h.fare)}</b></div>
-            {h.saved > 0 && <span className="sm save-t">택시보다 {won(h.saved)} 아낌</span>}
-          </div>
-        ))}
-      </>
-    ),
-    benefits: (
-      <>
-        <div className="coupon"><Ticket size={22} /><div className="grow"><b>첫 이용 1,000원 할인</b><p className="sm sub">12.31까지 · 다음 호출에 자동 적용</p></div></div>
-        <div className="coupon ad"><Gift size={22} /><div className="grow"><b>광화문 마켓 귀가 1회 무료</b><p className="sm sub">12.11 – 1.10 · 광화문광장 출발 · 광고</p></div></div>
-        <div className="coupon"><Users size={22} /><div className="grow"><b>친구 초대하면 둘 다 2,000원</b><p className="sm sub">초대 링크로 가입하고 첫 이용 시</p></div></div>
-      </>
-    ),
+    history: <History history={history} />,
+    benefits: <Benefits notify={notify} />,
     me: (
       <>
         <div className="row who card">
@@ -577,7 +589,7 @@ function Page({ id, history, onBack, go, tabbed, notify }: { id: PageId; history
           <div className="grow"><b>올빼미 회원님</b><p className="sm sub row" style={{ gap: 4 }}><BadgeCheck size={14} fill="var(--ac)" color="#fff" />신분증 본인 인증 완료</p></div>
         </div>
         <div className="stat3">
-          <div><b>{history.length}회</b><span>이용</span></div><div><b>0회</b><span>최근 30일 노쇼</span></div><div><b>4.9</b><span>매너 점수</span></div>
+          <div><b>{history.filter((h) => h.kind === 'ride').length}회</b><span>이용</span></div><div><b>0회</b><span>최근 30일 노쇼</span></div><div><b>4.9</b><span>매너 점수</span></div>
         </div>
         {(['pay', 'safety', 'rules', 'help'] as PageId[]).map((p) => (
           <button key={p} className="hit" onClick={() => go(p)}><span className="grow">{TITLES[p]}</span><ChevronRight size={18} color="var(--sub)" /></button>
@@ -621,6 +633,95 @@ function Page({ id, history, onBack, go, tabbed, notify }: { id: PageId; history
   )
 }
 
+/** 이용내역: 결제 내역 화면처럼 검색, 종류·기간 거르기, 달마다 묶기 */
+function History({ history }: { history: Past[] }) {
+  const [q, setQ] = useState('')
+  const [kind, setKind] = useState<'all' | Past['kind']>('all')
+  const [months, setMonths] = useState(3)
+  const since = new Date(TODAY)
+  since.setMonth(since.getMonth() - months)
+  const list = history.filter((h) => (kind === 'all' || h.kind === kind) && (months === 0 || h.at >= since)
+    && (!q.trim() || `${h.from} ${h.to}`.includes(q.trim())))
+  const month = (d: Date) => `${d.getFullYear()}년 ${d.getMonth() + 1}월`
+  const thisMonth = history.filter((h) => month(h.at) === month(new Date(TODAY)))
+  return (
+    <>
+      <div className="card soft"><span className="sm sub">이번 달 택시 대신 아낀 돈</span><b className="big ac">{won(thisMonth.reduce((a, h) => a + h.saved, 0))}</b>
+        <span className="sm sub">{thisMonth.filter((h) => h.kind === 'ride').length}번 같이 탔어요</span></div>
+      <label className="search sm-search"><Search size={17} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="장소로 찾기 (예: 연희동)" />
+        {q && <button className="plain x-btn" aria-label="지우기" onClick={() => setQ('')}><X size={16} /></button>}</label>
+      <div className="row filters">
+        {([['all', '전체'], ['ride', '이용'], ['cancel', '취소·노쇼']] as const).map(([k, label]) => (
+          <button key={k} className={`fchip ${kind === k ? 'on' : ''}`} onClick={() => setKind(k)}>{label}</button>
+        ))}
+        <select className="fchip end" value={months} onChange={(e) => setMonths(Number(e.target.value))} aria-label="기간">
+          <option value={1}>최근 1개월</option><option value={3}>최근 3개월</option><option value={0}>전체 기간</option>
+        </select>
+      </div>
+      {list.length === 0 && <p className="empty">{q.trim() ? `'${q.trim()}' 이용내역이 없어요` : '이 기간에 이용내역이 없어요'}</p>}
+      {list.map((h, i) => (
+        <div key={`${h.at.getTime()}${h.kind}`}>
+          {(i === 0 || month(list[i - 1].at) !== month(h.at)) && <p className="month">{month(h.at)}</p>}
+          <div className="trip">
+            <div className="row sp sm sub"><span>{when(h.at)}</span><span>{h.kind === 'ride' ? '같이 타기' : '늦은 취소'} · 카드 ••12</span></div>
+            <div className="row sp"><b>{h.from} → {h.to}</b><b className={h.kind === 'cancel' ? 'fee' : ''}>{won(h.fare)}</b></div>
+            {h.kind === 'ride' && h.saved > 0 && <span className="sm save-t">택시보다 {won(h.saved)} 아낌</span>}
+            {h.kind === 'cancel' && <span className="sm sub">호출 1분 뒤 취소 · 요금의 50%</span>}
+          </div>
+        </div>
+      ))}
+    </>
+  )
+}
+
+const STAMPS = 3 // 이번 달 탄 횟수 (데모)
+/** 혜택: 스탬프, 쿠폰 등록, 내 쿠폰, 밤 가게 혜택. 가게·광고는 시안용 예시 */
+function Benefits({ notify }: { notify: (t: string, b: string) => void }) {
+  const [code, setCode] = useState('')
+  const [coupons, setCoupons] = useState([
+    { won: '1,000원', title: '첫 이용 할인', note: '다음 호출에 자동 적용', until: '12.31까지', dday: 12 },
+    { won: '무료 1회', title: '광화문 마켓 귀가', note: '광화문광장 출발 · 광고', until: '1.10까지', dday: 22, ad: true },
+    { won: '2,000원', title: '친구 초대 보상', note: '초대한 친구가 처음 타면 둘 다', until: '받을 때마다', dday: null },
+  ])
+  const [err, setErr] = useState('')
+  const add = () => {
+    if (code.trim().toUpperCase() !== 'OWLY2026') { setErr('쿠폰 번호를 다시 확인해 주세요. (시연용 번호: OWLY2026)'); return }
+    setCoupons((c) => [{ won: '50%', title: '연말 심야 할인', note: '1회 · 최대 2,000원', until: '12.31까지', dday: 12 }, ...c])
+    setCode(''); setErr('')
+    notify('쿠폰 등록 완료', '연말 심야 할인 50% 쿠폰이 들어왔어요')
+  }
+  return (
+    <>
+      <div className="stamp">
+        <div className="row sp"><b>올빼미 스탬프</b><span className="sm">5번 타면 다음 1번 무료</span></div>
+        <div className="row dots">{[1, 2, 3, 4, 5].map((n) => <i key={n} className={n <= STAMPS ? 'on' : ''}>{n <= STAMPS ? <Moon size={15} /> : n}</i>)}</div>
+        <span className="sm">이번 달 {STAMPS}번 탔어요 · {5 - STAMPS}번 더 타면 1회 무료</span>
+      </div>
+      <div className="row code">
+        <input value={code} onChange={(e) => { setCode(e.target.value); setErr('') }} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) add() }} placeholder="쿠폰 번호 입력" />
+        <button className="btn send" onClick={add} disabled={!code.trim()}>등록</button>
+      </div>
+      {err && <p className="sm err">{err}</p>}
+      <p className="section">내 쿠폰 {coupons.length}장</p>
+      {coupons.map((c) => (
+        <div key={c.title} className={`ticket ${c.ad ? 'ad' : ''}`}>
+          <div className="amt"><b>{c.won}</b>{c.dday !== null && <span>D-{c.dday}</span>}</div>
+          <div className="grow"><b>{c.title}</b><p className="sm sub">{c.note}</p><p className="sm sub">{c.until}</p></div>
+        </div>
+      ))}
+      <p className="section">내려서 쓰는 밤 가게 혜택 <span className="sm sub">· 시안용 예시</span></p>
+      {[
+        ['연남동 달빛야장', 'Owly 하차 화면을 보여 주면 음료 1,000원 할인', '02:00까지'],
+        ['망원 24시 국밥', '같이 탄 날 새벽 식사 10% 할인', '24시간'],
+        ['연희동 동네 편의점', '하차 지점 근처 · 따뜻한 음료 1+1', '오늘 밤'],
+      ].map(([name, what, hours]) => (
+        <div key={name} className="shop"><span className="ico circ s34"><Store size={17} /></span><div className="grow"><b>{name}</b><p className="sm sub">{what}</p></div><span className="sm sub">{hours}</span></div>
+      ))}
+      <div className="event"><Sparkles size={18} /><div className="grow"><b>12월 금·토 밤, 같이 탈수록 스탬프 2배</b><p className="sm">00시–04시 출발 · 자동 적립</p></div></div>
+    </>
+  )
+}
+
 const FAQ: [string, string | null][] = [
   ['요금은 어떻게 정해지나요?', '내 출발지에서 도착지까지 거리로 정해요. 4km까지 3,000원, 그 뒤로 1km마다 350원이에요. 같이 타느라 길이 돌아가도 요금은 오르지 않아요.'],
   ['같이 탄 사람이 불편하게 하면 어떻게 하나요?', '타고 가는 화면의 긴급 신고를 누르면 기사님과 Owly 상황실에 바로 알려요. 내린 뒤에는 이용내역에서 신고할 수 있고, 신고한 사람과는 다시 같은 차에 묶이지 않아요.'],
@@ -646,13 +747,13 @@ function Help({ history, notify }: { history: Past[]; notify: (t: string, b: str
           <button className="hit" onClick={() => setOpen(open === i ? null : i)} aria-expanded={open === i}>
             <span className="grow">{q}</span><ChevronRight size={18} color="var(--sub)" style={{ transform: open === i ? 'rotate(90deg)' : 'none', transition: 'transform .2s' }} />
           </button>
-          {open === i && (a ? <p className="ans">{a}</p> : lost.sent ? (
+          <div className={`ans-wrap ${open === i ? 'open' : ''}`}><div>{a ? <p className="ans">{a}</p> : lost.sent ? (
             <p className="ans">기사님께 전달했어요. 찾으면 알림으로 알려 드리고, 다음 날 낮에 받을 곳을 정해요.</p>
           ) : (
             <div className="ans form">
               <label className="sm sub">어느 이동이었나요?</label>
               <select value={lost.trip} onChange={(e) => setLost({ ...lost, trip: Number(e.target.value) })}>
-                {history.map((h, j) => <option key={j} value={j}>{h.date} · {h.from} → {h.to}</option>)}
+                {history.map((h, j) => <option key={j} value={j}>{when(h.at)} · {h.from} → {h.to}</option>)}
               </select>
               <label className="sm sub">무엇을 두고 내렸나요?</label>
               <textarea value={lost.what} onChange={(e) => setLost({ ...lost, what: e.target.value })} placeholder="예: 검은색 카드지갑, 뒷좌석 오른쪽" />
@@ -661,7 +762,7 @@ function Help({ history, notify }: { history: Past[]; notify: (t: string, b: str
                 notify('분실물 접수', `${history[lost.trip]?.to ?? ''} 이동 · 기사님께 전달했어요`)
               }}>접수하기</button>
             </div>
-          ))}
+          )}</div></div>
         </div>
       ))}
       {chat === null ? (
@@ -721,9 +822,9 @@ function CallScreen({ vehicle, onEnd }: { vehicle: { plate: string; driver: stri
   )
 }
 
-function NavScreen({ from, v, onClose }: { from: LatLng; v: Extract<MyView, { tag: 'walking' }>; onClose: () => void }) {
+function NavScreen({ from, path, v, onClose }: { from: LatLng; path: LatLng[]; v: Extract<MyView, { tag: 'walking' }>; onClose: () => void }) {
   const features: Feature[] = [
-    { id: 'walk', kind: 'walk', path: [from, v.spot.pos] },
+    { id: 'walk', kind: 'walk', path },
     { id: 'spot', kind: 'spot', pos: v.spot.pos, label: '여기서 타요' },
     { id: 'me', kind: 'me', pos: from },
   ]

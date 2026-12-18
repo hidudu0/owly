@@ -240,7 +240,7 @@ function depart(w: World, trip: Trip): void {
   for (let i = 1, t0 = t; i < path.length; i++) {
     const t1 = t0 + driveMin(driveKm(path[i - 1], path[i], cfg), cfg)
     legs.push({ from: path[i - 1], to: path[i], t0, t1, tripId: trip.id })
-    t0 = t1
+    t0 = t1 + cfg.dropDwellMin // 내려 주는 동안 서 있다가 다음 곳으로
   }
   v.legs.push(...legs)
   v.freeAt = legs[legs.length - 1].t1
