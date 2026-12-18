@@ -1,23 +1,25 @@
 // Owly 승객 앱. 05_UI_시안 A(지도 중심)를 옮겼다. 화면은 myView(world) 하나만 보고 그린다.
 import {
-  BusFront, ChevronLeft, CircleCheck, CircleDot, Footprints, Gift, House, MapPin, Menu, Moon, Navigation, Phone, Receipt,
-  Search, Share2, Siren, Star, User, Users, X,
+  BadgeCheck, ChevronLeft, ChevronRight, CircleCheck, CircleDot, CreditCard, FileText, Footprints, Gift, Grid3x3, Headphones,
+  House, MapPin, Menu, MicOff, Moon, Navigation, Phone, PhoneOff, Receipt, Search, Settings, Share2, ShieldCheck, Siren, Star,
+  Ticket, User, Users, Volume2, X,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { createWorld, myView, reduce, vehiclePins } from './core/index.ts'
 import type { Action, LatLng, Min, MyView, Place, SafetyTag, World } from './core/index.ts'
 import destinations from './data/destinations.hongdae.json'
 import hotspots from './data/hotspots.json'
 import spots from './data/spots.hongdae.json'
 import { getRoute, searchPlaces } from './kakao/index.ts'
-import MapView, { type Feature } from './MapView.tsx'
+import MapView, { VAN_SVG, type Feature } from './MapView.tsx'
 import type { DestinationPool, Spot } from './core/index.ts'
 
 const HOT = hotspots[0]
-const ORIGIN: LatLng = HOT.center // 데모의 "현재 위치" = 홍대입구역 앞 (서교동)
-const ORIGIN_NAME = '서교동'
+const HERE: Place = { name: '현재 위치 · 서교동', pos: HOT.center } // 데모의 현재 위치 = 홍대입구역 앞
 const START: Min = 65 // 01:05
-const SPEED = 20 // 1초 = 20초 (7분 모으기 = 21초)
+const SPEED = 20 // 1초 = 20초
+const SEARCH_BOOST = 3 // 같이 갈 사람 찾는 동안은 3배 (7분 = 7초). 시연이 늘어지지 않게
 const TICK_MS = 250
 const PRESETS: Place[] = [
   { name: '집 · 연희동', pos: { lat: 37.5683, lng: 126.9312 } },
@@ -25,6 +27,12 @@ const PRESETS: Place[] = [
   { name: '상암동', pos: { lat: 37.5794, lng: 126.8895 } },
   { name: '응암동', pos: { lat: 37.5986, lng: 126.9156 } },
   { name: '아현동', pos: { lat: 37.5547, lng: 126.9566 } },
+]
+const ORIGINS: Place[] = [
+  HERE,
+  { name: '홍대 걷고싶은거리', pos: { lat: 37.5547, lng: 126.9223 } },
+  { name: '상수역', pos: { lat: 37.5478, lng: 126.9228 } },
+  { name: '연남동 경의선숲길', pos: { lat: 37.5605, lng: 126.9245 } },
 ]
 const SAFETY: Record<SafetyTag, string> = { cctv: 'CCTV', streetlight: '가로등', safeRoute: '안심귀갓길', open24h: '24시 편의점' }
 
@@ -37,41 +45,54 @@ const mmss = (sec: number) => {
   const s = Math.max(0, Math.floor(sec))
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
-const short = (name: string) => name.replace(/^집 · /, '')
+const short = (name: string) => name.replace(/^(집|현재 위치) · /, '')
 
-function newWorld(dest: Place): World {
+function newWorld(origin: Place, dest: Place): World {
   let w = createWorld({
     seed: Date.now() % 100000, startAt: START - 10, hotspot: HOT, spots: spots as Spot[],
     destinations: destinations as DestinationPool, companions: 3,
   })
   w = reduce(w, { type: 'tick', dtMin: 10 }) // 차와 다른 승객이 움직이는 밤으로 시작
-  return reduce(w, { type: 'search', origin: ORIGIN, dest })
+  return reduce(w, { type: 'search', origin: origin.pos, dest })
 }
 
-type Boot = 'logo' | 'ad' | 'home' | 'closed'
+type Boot = 'logo' | 'ad' | 'fold' | 'home' | 'closed'
+type PageId = 'history' | 'benefits' | 'me' | 'pay' | 'safety' | 'rules' | 'help'
+type Past = { date: string; from: string; to: string; fare: number; saved: number }
+const PAST: Past[] = [
+  { date: '12.13 (토) 01:24', from: '홍대입구역 8번 출구', to: '연희동', fare: 3_000, saved: 4_000 },
+  { date: '12.06 (토) 02:05', from: '상수역 1번 출구', to: '망원동', fare: 3_000, saved: 3_800 },
+]
+const TABS: [PageId | null, string, typeof House][] = [[null, '홈', House], ['history', '이용내역', Receipt], ['benefits', '혜택', Gift], ['me', '내 정보', User]]
 
 export default function App() {
   const [boot, setBoot] = useState<Boot>('logo')
+  const [origin, setOrigin] = useState<Place>(HERE)
   const [dest, setDest] = useState<Place>(PRESETS[0])
-  const destRef = useRef(dest)
-  const [w, setW] = useState<World>(() => newWorld(PRESETS[0]))
-  const [picking, setPicking] = useState(false)
+  const ask = useRef({ origin: HERE, dest: PRESETS[0] })
+  const [w, setW] = useState<World>(() => newWorld(HERE, PRESETS[0]))
+  const [picking, setPicking] = useState<'origin' | 'dest' | null>(null)
+  const [overlay, setOverlay] = useState<'menu' | 'call' | 'nav' | null>(null)
+  const [page, setPage] = useState<PageId | null>(null)
+  const [history, setHistory] = useState<Past[]>(PAST)
   const [route, setRoute] = useState<{ trip: string; path: LatLng[] } | null>(null)
   const [stars, setStars] = useState(0)
 
-  // 시계. 홈(요금 비교)에 있는 동안은 견적을 계속 새로 낸다
+  // 시계. 홈에 있는 동안은 견적을 계속 새로 낸다
   useEffect(() => {
     let bootMs = 0
     const id = setInterval(() => {
       // 피드백 모드(/feedback.html)가 화면을 멈춰 둘 때
       if ((window as { owlyPaused?: boolean }).owlyPaused) return
-      // 첫 화면 3초 → 광고 2초 → 홈 (배너로 내려앉음)
+      // 첫 화면 3초 → 광고 2초 → 광고가 배너 자리로 줄어듦 → 홈
       bootMs += TICK_MS
       if (bootMs === 3000) setBoot((s) => (s === 'logo' ? 'ad' : s))
-      if (bootMs === 5000) setBoot((s) => (s === 'ad' ? 'home' : s))
+      if (bootMs === 5000) setBoot((s) => (s === 'ad' ? 'fold' : s))
+      if (bootMs === 5750) setBoot((s) => (s === 'fold' ? 'home' : s))
       setW((cur) => {
-        let n = reduce(cur, { type: 'tick', dtMin: (SPEED * TICK_MS) / 60000 })
-        if (n.sim.me.tag === 'quote') n = reduce(n, { type: 'search', origin: ORIGIN, dest: destRef.current })
+        const boost = myView(cur).tag === 'searching' ? SEARCH_BOOST : 1
+        let n = reduce(cur, { type: 'tick', dtMin: (SPEED * boost * TICK_MS) / 60000 })
+        if (n.sim.me.tag === 'quote') n = reduce(n, { type: 'search', origin: ask.current.origin.pos, dest: ask.current.dest })
         return n
       })
     }, TICK_MS)
@@ -79,12 +100,12 @@ export default function App() {
   }, [])
 
   const send = (...actions: Action[]) => setW((cur) => actions.reduce(reduce, cur))
-  const home = () => send({ type: 'reset' }, { type: 'search', origin: ORIGIN, dest: destRef.current })
+  const search = (): Action => ({ type: 'search', origin: ask.current.origin.pos, dest: ask.current.dest })
+  const home = () => send({ type: 'reset' }, search())
   const pick = (p: Place) => {
-    destRef.current = p
-    setDest(p)
-    setPicking(false)
-    send({ type: 'search', origin: ORIGIN, dest: p })
+    if (picking === 'origin') { ask.current.origin = p; setOrigin(p) } else { ask.current.dest = p; setDest(p) }
+    setPicking(null)
+    send(search())
   }
 
   const v = myView(w)
@@ -100,108 +121,131 @@ export default function App() {
     getRoute(pts).then((r) => setRoute({ trip: trip.id, path: r.path }))
   }, [v.tag, trip, route, w.riders])
 
-  const { features, fit, fitKey } = useMemo(() => mapFor(v, w, trip, route?.trip === trip?.id ? route?.path : undefined, cars, dest),
-    [v, w, trip, route, cars, dest])
+  // 내린 이동은 이용내역 맨 위에 쌓는다
+  const receipt = v.tag === 'arrived' ? v.receipt : null
+  useEffect(() => {
+    if (!receipt) return
+    setHistory((h) => [{ date: `오늘 ${clock(receipt.boardAt)}`, from: receipt.spotName, to: short(ask.current.dest.name), fare: receipt.fare, saved: Math.max(0, receipt.soloTaxiFare - receipt.fare) }, ...h])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [receipt?.dropAt])
 
-  const showTabs = v.tag === 'quote' || v.tag === 'idle' || v.tag === 'noService'
+  const { features, fit, fitKey } = useMemo(() => mapFor(v, w, trip, route?.trip === trip?.id ? route?.path : undefined, cars, origin.pos, dest),
+    [v, w, trip, route, cars, origin, dest])
+
+  const onHome = v.tag === 'quote' || v.tag === 'idle' || v.tag === 'noService'
+  const tabPage = page === 'history' || page === 'benefits' || page === 'me'
+  const showTabs = onHome && (!page || tabPage)
+  const screen = boot === 'logo' || boot === 'ad' ? boot
+    : overlay ?? page ?? (picking ? 'picker' : v.tag)
+  const go = (p: PageId | null) => { setOverlay(null); setPage(p) }
   return (
-    <div className={`app ${showTabs ? 'with-tabs' : ''}`} data-screen={boot === 'logo' || boot === 'ad' ? boot : picking ? 'picker' : v.tag}>
+    <div className={`app ${showTabs ? 'with-tabs' : ''}`} data-screen={screen}>
       <MapView features={features} fit={fit} fitKey={fitKey} padBottom={SHEET_H[v.tag] ?? 320} />
-      <Top v={v} cars={cars.length} onBack={() => send({ type: 'cancel' })} />
+      <Top v={v} cars={cars.length} onBack={() => send({ type: 'cancel' })} onMenu={() => setOverlay('menu')} />
       <div className="sheet">
-        {showTabs && boot === 'home' && (
-          <div className="mini" role="note">
+        {onHome && (boot === 'fold' || boot === 'home') && (
+          <div className={`mini ${boot === 'fold' ? 'hide' : ''}`} role="note">
             <span className="thumb" />
-            <span className="grow"><b><span className="mn">광화문 마켓</span> · 1.10까지</b><small>12.31은 00:30까지 · 광고</small></span>
+            <button className="grow plain" onClick={() => go('benefits')}><b><span className="mn">광화문 마켓</span> · 1.10까지</b><small>12.31은 00:30까지 · 광고</small></button>
             <button className="x" type="button" onClick={() => setBoot('closed')} aria-label="배너 닫기">그만 보기<X size={15} /></button>
           </div>
         )}
-        <Sheet v={v} w={w} dest={dest} onPick={() => setPicking(true)} send={send} home={home} stars={stars} setStars={setStars} />
+        <Sheet v={v} origin={origin} dest={dest} onPickOrigin={() => setPicking('origin')} onPick={() => setPicking('dest')}
+          onCall={() => setOverlay('call')} onNav={() => setOverlay('nav')} send={send} home={home} stars={stars} setStars={setStars} />
       </div>
+      {page && <Page id={page} history={history} onBack={() => setPage(null)} go={go} tabbed={showTabs} />}
       {showTabs && (
         <nav className="tabs" aria-label="아래 메뉴">
-          <span className="on"><House size={20} />홈</span><span><Receipt size={20} />이용내역</span><span><Gift size={20} />혜택</span><span><User size={20} />내 정보</span>
+          {TABS.map(([id, label, Icon]) => (
+            <button key={label} className={page === id ? 'on' : ''} onClick={() => go(id)}><Icon size={20} />{label}</button>
+          ))}
         </nav>
       )}
-      {picking && <DestPicker onPick={pick} onClose={() => setPicking(false)} />}
-      {(boot === 'logo' || boot === 'ad') && <Splash stage={boot} onSkip={() => setBoot('home')} />}
+      {picking && <Picker mode={picking} onPick={pick} onClose={() => setPicking(null)} />}
+      {overlay === 'menu' && <Drawer go={go} onClose={() => setOverlay(null)} />}
+      {overlay === 'call' && (v.tag === 'walking' || v.tag === 'boarding') && <CallScreen vehicle={v.vehicle} onEnd={() => setOverlay(null)} />}
+      {overlay === 'nav' && v.tag === 'walking' && <NavScreen from={origin.pos} v={v} onClose={() => setOverlay(null)} />}
+      {(boot === 'logo' || boot === 'ad' || boot === 'fold') && <Splash stage={boot} />}
     </div>
   )
 }
 
-const SHEET_H: Partial<Record<MyView['tag'], number>> = { quote: 400, searching: 300, walking: 330, boarding: 330, onboard: 300, arrived: 420 }
+const SHEET_H: Partial<Record<MyView['tag'], number>> = { quote: 400, searching: 300, walking: 350, boarding: 350, onboard: 300, arrived: 500 }
 
-function mapFor(v: MyView, w: World, trip: World['trips'][string] | undefined, routePath: LatLng[] | undefined, cars: ReturnType<typeof vehiclePins>, dest: Place) {
+function mapFor(v: MyView, w: World, trip: World['trips'][string] | undefined, routePath: LatLng[] | undefined, cars: ReturnType<typeof vehiclePins>, origin: LatLng, dest: Place) {
   const f: Feature[] = []
   const myCar = cars.find((c) => c.id === trip?.vehicleId)
   // 핫플에 서 있는 빈 차는 한 점에 겹치지 않게 조금씩 벌려 그린다
   const carsAll = () => cars.forEach((c, i) => {
     const parked = !c.busy && Math.abs(c.pos.lat - HOT.center.lat) + Math.abs(c.pos.lng - HOT.center.lng) < 1e-6
     const pos = parked ? { lat: c.pos.lat + 0.0012 * Math.cos(i * 2.1 + 0.6), lng: c.pos.lng + 0.0016 * Math.sin(i * 2.1 + 0.6) } : c.pos
-    f.push({ kind: 'car', pos, mine: c.id === trip?.vehicleId })
+    f.push({ id: `car-${c.id}`, kind: 'car', pos, mine: c.id === trip?.vehicleId })
   })
   switch (v.tag) {
     case 'searching': {
-      f.push({ kind: 'radar', pos: ORIGIN })
+      f.push({ id: 'radar', kind: 'radar', pos: origin })
       for (const id of trip?.riderIds ?? []) {
         const r = w.riders[id]
-        if (!r.isMe) f.push({ kind: 'other', pos: r.request.origin })
+        if (!r.isMe) f.push({ id: `rider-${id}`, kind: 'rider', pos: r.request.origin })
       }
-      f.push({ kind: 'me', pos: ORIGIN })
-      return { features: f, fit: [ORIGIN], fitKey: 'search' }
+      f.push({ id: 'me', kind: 'me', pos: origin })
+      return { features: f, fit: [origin], fitKey: 'search' }
     }
     case 'walking':
     case 'boarding': {
-      f.push({ kind: 'walk', path: [ORIGIN, v.spot.pos] })
-      if (myCar) f.push({ kind: 'car', pos: myCar.pos, mine: true })
-      f.push({ kind: 'spot', pos: v.spot.pos, label: '여기서 타요' })
-      f.push({ kind: 'me', pos: ORIGIN })
-      return { features: f, fit: [ORIGIN, v.spot.pos], fitKey: `walk-${v.spot.id}` }
+      f.push({ id: 'walk', kind: 'walk', path: [origin, v.spot.pos] })
+      if (myCar) f.push({ id: `car-${myCar.id}`, kind: 'car', pos: myCar.pos, mine: true })
+      f.push({ id: 'spot', kind: 'spot', pos: v.spot.pos, label: '여기서 타요' })
+      f.push({ id: 'me', kind: 'me', pos: origin })
+      return { features: f, fit: [origin, v.spot.pos], fitKey: `walk-${v.spot.id}` }
     }
     case 'onboard': {
       const path = routePath ?? [trip!.spot.pos, ...trip!.dropOrder.map((id) => w.riders[id].request.dest.pos)]
-      f.push({ kind: 'route', path })
+      f.push({ id: 'route', kind: 'route', path })
       for (const id of trip?.dropOrder ?? []) {
         const r = w.riders[id]
-        f.push(r.isMe ? { kind: 'dest', pos: r.request.dest.pos } : { kind: 'other', pos: r.request.dest.pos })
+        f.push(r.isMe ? { id: 'dest', kind: 'dest', pos: r.request.dest.pos } : { id: `drop-${id}`, kind: 'other', pos: r.request.dest.pos })
       }
-      if (myCar) f.push({ kind: 'car', pos: myCar.pos, mine: true })
+      if (myCar) f.push({ id: `car-${myCar.id}`, kind: 'car', pos: myCar.pos, mine: true })
       return { features: f, fit: path, fitKey: `ride-${trip?.id}-${path.length}` }
     }
     case 'arrived':
-      f.push({ kind: 'me', pos: dest.pos })
+      f.push({ id: 'me', kind: 'me', pos: dest.pos })
       return { features: f, fit: [dest.pos], fitKey: 'arrived' }
     default:
       carsAll()
-      f.push({ kind: 'me', pos: ORIGIN })
-      return { features: f, fit: [ORIGIN], fitKey: 'home' }
+      f.push({ id: 'me', kind: 'me', pos: origin })
+      return { features: f, fit: [origin], fitKey: `home-${origin.lat}` }
   }
 }
 
-function Top({ v, cars, onBack }: { v: MyView; cars: number; onBack: () => void }) {
-  const chip = (icon: React.ReactNode, text: string) => <span className="chip float">{icon}{text}</span>
+function Top({ v, cars, onBack, onMenu }: { v: MyView; cars: number; onBack: () => void; onMenu: () => void }) {
+  const chip = (icon: ReactNode, text: string) => <span className="chip float">{icon}{text}</span>
   switch (v.tag) {
     case 'searching':
       return <div className="top"><button className="ico circ float" aria-label="호출 취소" onClick={onBack}><ChevronLeft size={20} /></button></div>
     case 'walking':
       return <div className="top">{chip(<Footprints size={16} />, `도보 ${Math.max(1, Math.round(v.walkMin))}분`)}</div>
     case 'boarding':
-      return <div className="top">{chip(<BusFront size={16} />, '차가 도착했어요')}</div>
+      return <div className="top">{chip(<Users size={16} />, '차가 도착했어요')}</div>
     case 'onboard':
       return <div className="top">{chip(<Users size={16} />, `지금 ${v.riders}명 탑승`)}</div>
     case 'arrived':
       return null
     default:
-      return <div className="top"><button className="ico circ float" aria-label="메뉴"><Menu size={20} /></button>{chip(<Moon size={16} />, `홍대 ${cars}대 운행 중`)}</div>
+      return <div className="top"><button className="ico circ float" aria-label="메뉴" onClick={onMenu}><Menu size={20} /></button>{chip(<Moon size={16} />, `홍대 ${cars}대 운행 중`)}</div>
   }
 }
 
+const Van = () => <span className="van-ico" dangerouslySetInnerHTML={{ __html: VAN_SVG }} />
+const Verified = () => <span className="verified"><BadgeCheck size={15} fill="var(--ac)" color="#fff" />인증 기사</span>
+
 type SheetProps = {
-  v: MyView; w: World; dest: Place; onPick: () => void; send: (...a: Action[]) => void; home: () => void
-  stars: number; setStars: (n: number) => void
+  v: MyView; origin: Place; dest: Place; onPickOrigin: () => void; onPick: () => void; onCall: () => void; onNav: () => void
+  send: (...a: Action[]) => void; home: () => void; stars: number; setStars: (n: number) => void
 }
 
-function Sheet({ v, w, dest, onPick, send, home, stars, setStars }: SheetProps) {
+function Sheet({ v, origin, dest, onPickOrigin, onPick, onCall, onNav, send, home, stars, setStars }: SheetProps) {
   switch (v.tag) {
     case 'idle':
     case 'quote':
@@ -209,18 +253,16 @@ function Sheet({ v, w, dest, onPick, send, home, stars, setStars }: SheetProps) 
       return (
         <>
           <div className="where">
-            <div className="row sm"><CircleDot size={18} color="var(--ac)" /><span className="sub">현재 위치</span><b className="end">{ORIGIN_NAME}</b></div>
+            <button className="row sm plain" onClick={onPickOrigin}><CircleDot size={18} color="var(--ac)" /><span className="sub">출발</span><b className="end">{origin.name}</b></button>
             <div className="hr tight" />
             <button className="row sm plain" onClick={onPick}><House size={18} /><span className="sub">도착</span><b className="end">{dest.name}</b></button>
           </div>
           {v.tag === 'quote' ? (
-            <>
-              <button className="btn" onClick={() => send({ type: 'reserve' })} style={{ marginTop: 12 }}>같이 탈 사람 찾기</button>
-            </>
+            <button className="btn" onClick={() => send({ type: 'reserve' })} style={{ marginTop: 12 }}>같이 탈 사람 찾기</button>
           ) : v.tag === 'noService' ? (
             <>
-              <p className="msg">근처 250m 안에 승차 지점이 없어요</p>
-              <button className="btn" onClick={home}>다시 찾기</button>
+              <p className="msg">근처 250m 안에 승차 지점이 없어요. 출발 위치를 바꿔 보세요.</p>
+              <button className="btn" onClick={onPickOrigin}>출발 위치 바꾸기</button>
             </>
           ) : (
             <button className="btn" onClick={onPick} style={{ marginTop: 12 }}>어디로 가세요?</button>
@@ -229,17 +271,16 @@ function Sheet({ v, w, dest, onPick, send, home, stars, setStars }: SheetProps) 
       )
     case 'searching': {
       const pct = Math.min(100, (v.elapsedSec / v.maxSec) * 100)
-      const slots = Math.max(v.needed - 1, v.found)
       return (
         <>
           <p className="title">{short(v.dest.name)} 방향으로 가는<br />사람을 찾고 있어요</p>
           <div className="row sp sm" style={{ margin: '14px 0 6px' }}><span className="sub">찾는 시간</span><b className="num">{mmss(v.elapsedSec)} / 최대 {mmss(v.maxSec)}</b></div>
           <div className="bar"><i style={{ width: `${pct}%` }} /></div>
-          <div className="row" style={{ margin: '14px 0', gap: 6 }}>
-            {Array.from({ length: slots }, (_, i) => i < v.found
-              ? <span key={i} className="ico circ s34"><User size={18} /></span>
-              : <span key={i} className="ico circ s34 empty" />)}
-            <span className="sm" style={{ marginLeft: 6 }}>같은 방향 <b>{v.found}명</b> 찾음</span>
+          <div className="row sp found">
+            <div className="row avatars">
+              {Array.from({ length: v.found }, (_, i) => <span key={i} className="ico circ s34 pop"><User size={18} /></span>)}
+            </div>
+            <span className="sm">같은 방향 <b>{v.found}명</b> 찾음</span>
           </div>
           <p className="sm sub" style={{ marginBottom: 12 }}>
             {v.freeCancelSec > 0 ? `${Math.ceil(v.freeCancelSec)}초 안에 취소하면 요금이 없어요.` : '1분 안에 취소하면 요금이 없어요. 지금은 요금의 50%가 나가요.'}
@@ -254,14 +295,14 @@ function Sheet({ v, w, dest, onPick, send, home, stars, setStars }: SheetProps) 
       const walking = v.tag === 'walking'
       return (
         <>
-          <p className="sm ac b">{walking ? '승차 지점까지 걸어가세요' : `${mmss(v.secondsLeft)} 뒤에 출발해요`}</p>
+          {walking ? <p className="lead">승차 지점까지 걸어가세요</p> : <p className="count">{mmss(v.secondsLeft)}<span>뒤에 출발해요</span></p>}
           <p className="title" style={{ marginTop: 2 }}>{v.spot.name}</p>
           <p className="sm sub">{walking ? `${v.distM}m · ` : ''}{tags || '큰길 쪽 승차 지점'}</p>
           <div className="hr" />
           <div className="row">
-            <span className="ico"><BusFront size={20} /></span>
+            <Van />
             {v.vehicle ? (
-              <div className="grow"><b>{v.vehicle.plate}</b><div className="sm sub">흰색 승합차 · {v.vehicle.driver}</div></div>
+              <div className="grow"><b>{v.vehicle.plate}</b><div className="sm sub row driver">노란색 승합차 · {v.vehicle.driver}<Verified /></div></div>
             ) : (
               <div className="grow"><b>차를 배정하고 있어요</b><div className="sm sub">가장 빨리 오는 차를 붙여요</div></div>
             )}
@@ -274,11 +315,14 @@ function Sheet({ v, w, dest, onPick, send, home, stars, setStars }: SheetProps) 
           <p className="sm sub" style={{ margin: '12px 0' }}>{walking ? '차는 도착하고 2분 기다린 뒤 출발해요.' : '2분 안에 타 주세요. 안 타면 노쇼로 요금 전액이 나가요.'}</p>
           {walking ? (
             <div className="row" style={{ gap: 8 }}>
-              <button className="btn ghost" style={{ flex: 1 }}><Phone size={18} />전화</button>
-              <a className="btn" style={{ flex: 2 }} target="_blank" rel="noreferrer" href={`https://map.kakao.com/link/to/${encodeURIComponent(v.spot.name)},${v.spot.pos.lat},${v.spot.pos.lng}`}><Navigation size={18} />길 안내</a>
+              <button className="btn ghost" style={{ flex: 1 }} onClick={onCall} disabled={!v.vehicle}><Phone size={18} />전화</button>
+              <button className="btn" style={{ flex: 2 }} onClick={onNav}><Navigation size={18} />길 안내</button>
             </div>
           ) : (
-            <button className="btn" onClick={() => send({ type: 'board' })}>탔어요</button>
+            <div className="row" style={{ gap: 8 }}>
+              <button className="btn ghost" style={{ flex: 1 }} onClick={onCall}><Phone size={18} />전화</button>
+              <button className="btn" style={{ flex: 2 }} onClick={() => send({ type: 'board' })}>탔어요</button>
+            </div>
           )}
           <button className="link" onClick={() => send({ type: 'cancel' })}>호출 취소{v.cancelFee > 0 ? ` (${won(v.cancelFee)})` : ''}</button>
         </>
@@ -313,16 +357,18 @@ function Sheet({ v, w, dest, onPick, send, home, stars, setStars }: SheetProps) 
       return (
         <>
           <p className="title">{short(dest.name)}에 내렸어요</p>
-          <p className="sm sub">혼자 택시였다면 {won(r.soloTaxiFare)}{saved > 0 ? ` · ${won(saved)} 아꼈어요` : ''}</p>
+          {saved > 0 && (
+            <div className="save"><span className="sm">혼자 택시였다면 <s>{won(r.soloTaxiFare)}</s></span><b>{won(saved)} 아꼈어요</b></div>
+          )}
           <div className="paybox">
             <div className="row sp"><span className="sm">결제 금액</span><b style={{ fontSize: 18 }}>{won(r.fare)}</b></div>
             <div className="row sp sm sub" style={{ marginTop: 4 }}><span>거리 {r.km.toFixed(1)}km</span><span>{r.distanceFare > 0 ? `기본 ${won(r.baseFare)} + 거리 ${won(r.distanceFare)}` : '기본요금 (4km까지)'}</span></div>
             <div className="row sp sm sub" style={{ marginTop: 4 }}><span>홍대 {clock(r.boardAt)} → {short(dest.name)} {clock(r.dropAt)}</span><span>카드 ••12</span></div>
             <div className="row sp sm sub" style={{ marginTop: 4 }}><span>서울시 지원</span><span>{r.subsidy > 0 ? won(r.subsidy) : '없음'}</span></div>
           </div>
-          <p className="sm" style={{ marginBottom: 8 }}>이번 이동은 어땠나요?</p>
+          <p className="rate">이번 이동은 어땠나요?</p>
           <div className="row stars">
-            {[1, 2, 3, 4, 5].map((n) => <button key={n} className="plain" aria-label={`${n}점`} onClick={() => setStars(n)}><Star size={22} fill={n <= stars ? '#F5B400' : 'none'} color={n <= stars ? '#F5B400' : 'var(--line)'} /></button>)}
+            {[1, 2, 3, 4, 5].map((n) => <button key={n} className="plain" aria-label={`${n}점`} onClick={() => setStars(n)}><Star size={34} fill={n <= stars ? '#F5B400' : 'none'} color={n <= stars ? '#F5B400' : '#C9CDD6'} /></button>)}
           </div>
           <button className="btn" onClick={() => { setStars(0); home() }}>확인</button>
         </>
@@ -365,49 +411,222 @@ function Sheet({ v, w, dest, onPick, send, home, stars, setStars }: SheetProps) 
         </>
       )
   }
-  void w
 }
 
-function DestPicker({ onPick, onClose }: { onPick: (p: Place) => void; onClose: () => void }) {
+function Picker({ mode, onPick, onClose }: { mode: 'origin' | 'dest'; onPick: (p: Place) => void; onClose: () => void }) {
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<Place[]>([])
   useEffect(() => {
     const t = setTimeout(() => { searchPlaces(q).then(setHits) }, 250)
     return () => clearTimeout(t)
   }, [q])
-  const list = q.trim() ? hits : PRESETS
+  const list = q.trim() ? hits : mode === 'origin' ? ORIGINS : PRESETS
   return (
     <div className="picker">
       <div className="row" style={{ gap: 6 }}>
         <button className="ico circ plain" aria-label="닫기" onClick={onClose}><ChevronLeft size={22} /></button>
-        <label className="search grow"><Search size={18} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="어디로 가세요?" /></label>
+        <label className="search grow"><Search size={18} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={mode === 'origin' ? '어디서 타세요?' : '어디로 가세요?'} /></label>
       </div>
-      <p className="sm sub" style={{ margin: '16px 4px 6px' }}>{q.trim() ? '검색 결과 (서울 안)' : '자주 가는 곳'}</p>
+      <p className="sm sub" style={{ margin: '16px 4px 6px' }}>{q.trim() ? '검색 결과 (서울 안)' : mode === 'origin' ? '내 주변' : '자주 가는 곳'}</p>
       {list.map((p) => (
-        <button key={`${p.name}${p.pos.lat}`} className="hit" onClick={() => onPick(p)}><MapPin size={18} color="var(--sub)" /><span className="grow">{p.name}</span></button>
+        <button key={`${p.name}${p.pos.lat}`} className="hit" onClick={() => onPick(p)}>
+          {p === HERE ? <CircleDot size={18} color="var(--ac)" /> : <MapPin size={18} color="var(--sub)" />}<span className="grow">{p.name}</span>
+        </button>
       ))}
-      {q.trim() && hits.length === 0 && <p className="sm sub" style={{ margin: '8px 4px' }}>결과가 없어요. 카카오맵이 안 뜨는 환경이면 아래 자주 가는 곳을 써 주세요.</p>}
+      {q.trim() && hits.length === 0 && <p className="sm sub" style={{ margin: '8px 4px' }}>결과가 없어요. 다른 이름으로 찾아 보세요.</p>}
     </div>
   )
 }
 
-function Splash({ stage, onSkip }: { stage: 'logo' | 'ad'; onSkip: () => void }) {
+const MENU: [PageId, string, typeof House][] = [
+  ['history', '이용내역', Receipt], ['pay', '결제 수단', CreditCard], ['benefits', '쿠폰·혜택', Ticket],
+  ['safety', '안심 설정', ShieldCheck], ['rules', '취소·노쇼 규정', FileText], ['help', '고객센터', Headphones], ['me', '내 정보·설정', Settings],
+]
+
+function Drawer({ go, onClose }: { go: (p: PageId) => void; onClose: () => void }) {
+  return (
+    <div className="dim" onClick={onClose}>
+      <aside className="drawer" onClick={(e) => e.stopPropagation()}>
+        <div className="row who">
+          <span className="ico circ s48"><User size={24} /></span>
+          <div><b>올빼미 회원님</b><p className="sm sub row" style={{ gap: 4 }}><BadgeCheck size={14} fill="var(--ac)" color="#fff" />본인 인증 완료</p></div>
+        </div>
+        {MENU.map(([id, label, Icon]) => (
+          <button key={id} className="hit" onClick={() => go(id)}><Icon size={19} color="var(--sub)" /><span className="grow">{label}</span><ChevronRight size={18} color="var(--sub)" /></button>
+        ))}
+        <p className="sm sub" style={{ marginTop: 16 }}>Owly · 막차 끊겨도, Owly</p>
+      </aside>
+    </div>
+  )
+}
+
+const TITLES: Record<PageId, string> = { history: '이용내역', benefits: '혜택', me: '내 정보', pay: '결제 수단', safety: '안심 설정', rules: '취소·노쇼 규정', help: '고객센터' }
+
+function Toggle({ label, sub, on: init }: { label: string; sub: string; on: boolean }) {
+  const [on, setOn] = useState(init)
+  return (
+    <button className="hit" onClick={() => setOn(!on)} aria-pressed={on}>
+      <span className="grow"><span style={{ display: 'block' }}>{label}</span><span className="sm sub">{sub}</span></span>
+      <span className={`toggle ${on ? 'on' : ''}`}><i /></span>
+    </button>
+  )
+}
+
+function Page({ id, history, onBack, go, tabbed }: { id: PageId; history: Past[]; onBack: () => void; go: (p: PageId) => void; tabbed: boolean }) {
+  const savedSum = history.reduce((s, h) => s + h.saved, 0)
+  const body: Record<PageId, ReactNode> = {
+    history: (
+      <>
+        <div className="card soft"><span className="sm sub">이번 달 택시 대신 아낀 돈</span><b className="big ac">{won(savedSum)}</b></div>
+        {history.map((h, i) => (
+          <div key={i} className="trip">
+            <div className="row sp sm sub"><span>{h.date}</span><span>같이 타기 · 카드 ••12</span></div>
+            <div className="row sp"><b>{h.from} → {h.to}</b><b>{won(h.fare)}</b></div>
+            {h.saved > 0 && <span className="sm save-t">택시보다 {won(h.saved)} 아낌</span>}
+          </div>
+        ))}
+      </>
+    ),
+    benefits: (
+      <>
+        <div className="coupon"><Ticket size={22} /><div className="grow"><b>첫 이용 1,000원 할인</b><p className="sm sub">12.31까지 · 다음 호출에 자동 적용</p></div></div>
+        <div className="coupon ad"><Gift size={22} /><div className="grow"><b>광화문 마켓 귀가 1회 무료</b><p className="sm sub">12.11 – 1.10 · 광화문광장 출발 · 광고</p></div></div>
+        <div className="coupon"><Users size={22} /><div className="grow"><b>친구 초대하면 둘 다 2,000원</b><p className="sm sub">초대 링크로 가입하고 첫 이용 시</p></div></div>
+      </>
+    ),
+    me: (
+      <>
+        <div className="row who card">
+          <span className="ico circ s48"><User size={24} /></span>
+          <div className="grow"><b>올빼미 회원님</b><p className="sm sub row" style={{ gap: 4 }}><BadgeCheck size={14} fill="var(--ac)" color="#fff" />신분증 본인 인증 완료</p></div>
+        </div>
+        <div className="stat3">
+          <div><b>{history.length}회</b><span>이용</span></div><div><b>0회</b><span>최근 30일 노쇼</span></div><div><b>4.9</b><span>매너 점수</span></div>
+        </div>
+        {(['pay', 'safety', 'rules', 'help'] as PageId[]).map((p) => (
+          <button key={p} className="hit" onClick={() => go(p)}><span className="grow">{TITLES[p]}</span><ChevronRight size={18} color="var(--sub)" /></button>
+        ))}
+      </>
+    ),
+    pay: (
+      <>
+        <div className="card pay"><CreditCard size={22} /><div className="grow"><b>신한카드 ••12</b><p className="sm sub">기본 결제 수단 · 내리면 자동 결제</p></div><span className="chip">기본</span></div>
+        <button className="btn ghost">+ 카드 추가</button>
+      </>
+    ),
+    safety: (
+      <>
+        <Toggle label="탈 때 보호자에게 위치 보내기" sub="엄마 · 010-****-1234" on />
+        <Toggle label="동성끼리만 타기" sub="같은 성별 승객끼리만 묶어요. 기다림이 길어질 수 있어요" on={false} />
+        <Toggle label="내릴 때 도착 알림 보내기" sub="보호자에게 하차 시각과 위치를 보내요" on />
+        <p className="sm sub" style={{ marginTop: 14 }}>모든 기사님은 운수사 인증과 보험 가입을 마쳤어요. 차 안에서 위험하면 긴급 신고를 누르세요.</p>
+      </>
+    ),
+    rules: (
+      <div className="rules">
+        <p><b>호출 1분 안 취소</b><span>무료</span></p>
+        <p><b>1분 뒤 취소</b><span>요금의 50%</span></p>
+        <p><b>차가 온 뒤 2분 안에 안 타면 (노쇼)</b><span>요금 전액</span></p>
+        <p><b>30일 안에 노쇼 3회</b><span>7일 이용 정지</span></p>
+        <p><b>같이 갈 사람이 7분 안에 3명 안 모이면</b><span>요금 없음</span></p>
+      </div>
+    ),
+    help: (
+      <>
+        {['요금은 어떻게 정해지나요?', '같이 탄 사람이 불편하게 하면 어떻게 하나요?', '물건을 두고 내렸어요', '노쇼 처리가 억울해요'].map((q) => (
+          <button key={q} className="hit"><span className="grow">{q}</span><ChevronRight size={18} color="var(--sub)" /></button>
+        ))}
+        <button className="btn" style={{ marginTop: 16 }}><Headphones size={18} />1:1 상담 (24시간)</button>
+      </>
+    ),
+  }
+  return (
+    <div className={`page ${tabbed ? 'tabbed' : ''}`}>
+      <div className="row page-head">
+        {!tabbed && <button className="ico circ plain" aria-label="뒤로" onClick={onBack}><ChevronLeft size={22} /></button>}
+        <b className="title">{TITLES[id]}</b>
+      </div>
+      {body[id]}
+    </div>
+  )
+}
+
+function CallScreen({ vehicle, onEnd }: { vehicle: { plate: string; driver: string } | null; onEnd: () => void }) {
+  const [sec, setSec] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => setSec((s) => s + 1), 1000)
+    return () => clearInterval(t)
+  }, [])
+  return (
+    <div className="call">
+      <p className="sm" style={{ opacity: 0.7 }}>Owly 안심번호로 연결해요</p>
+      <span className="avatar"><User size={46} /></span>
+      <p className="name">{vehicle?.driver ?? '기사님'}</p>
+      <p className="sm" style={{ opacity: 0.75 }}>{vehicle?.plate} · 노란색 승합차</p>
+      <p className="state num">{sec < 2 ? '연결 중…' : mmss(sec - 2)}</p>
+      <div className="keys">
+        <span><MicOff size={24} />음소거</span><span><Grid3x3 size={24} />키패드</span><span><Volume2 size={24} />스피커</span>
+      </div>
+      <button className="end" aria-label="통화 끝내기" onClick={onEnd}><PhoneOff size={28} /></button>
+      <p className="sm" style={{ opacity: 0.55 }}>서로의 전화번호는 보이지 않아요</p>
+    </div>
+  )
+}
+
+function NavScreen({ from, v, onClose }: { from: LatLng; v: Extract<MyView, { tag: 'walking' }>; onClose: () => void }) {
+  const features: Feature[] = [
+    { id: 'walk', kind: 'walk', path: [from, v.spot.pos] },
+    { id: 'spot', kind: 'spot', pos: v.spot.pos, label: '여기서 타요' },
+    { id: 'me', kind: 'me', pos: from },
+  ]
+  return (
+    <div className="navs">
+      <MapView features={features} fit={[from, v.spot.pos]} fitKey="nav" padBottom={260} />
+      <div className="top">
+        <button className="ico circ float" aria-label="닫기" onClick={onClose}><ChevronLeft size={20} /></button>
+        <span className="chip float"><Footprints size={16} />도보 {Math.max(1, Math.round(v.walkMin))}분 · {v.distM}m</span>
+      </div>
+      <div className="sheet">
+        <p className="lead">{v.spot.name}까지 길 안내</p>
+        <div className="steps">
+          <p><i>1</i>큰길 쪽으로 {v.distM}m 걸어가세요</p>
+          <p><i>2</i>{v.spot.name}에서 기다려요</p>
+          <p><i>3</i>노란 승합차 {v.vehicle?.plate ?? ''} 번호를 확인하고 타요</p>
+        </div>
+        <button className="btn" onClick={onClose}>안내 닫기</button>
+      </div>
+    </div>
+  )
+}
+
+function Splash({ stage }: { stage: 'logo' | 'ad' | 'fold' }) {
+  // fold: 전체 광고가 홈 배너 자리로 줄어든다 (05 시안의 전환)
+  const [box, setBox] = useState<CSSProperties>({ top: 0, left: 0, width: '100%', height: '100%' })
+  useLayoutEffect(() => {
+    if (stage !== 'fold') return
+    const mini = document.querySelector('.mini')?.getBoundingClientRect()
+    const app = document.querySelector('.app')?.getBoundingClientRect()
+    requestAnimationFrame(() => setBox(mini && app
+      ? { top: mini.top - app.top, left: mini.left - app.left, width: mini.width, height: mini.height, borderRadius: 14 }
+      : { top: 0, left: 0, width: '100%', height: '100%', opacity: 0 }))
+  }, [stage])
   return (
     <div className="boot" data-stage={stage}>
-      {stage === 'ad' && (
-        <div className="adfull">
-          <img className="ad-art" src="/img/ad-gwanghwamun.jpg" alt="" />
-          <button className="skip" onClick={onSkip}>광고 · 건너뛰기</button>
-          <div className="ad-stack">
-            <p className="ad-eye">2026 서울윈터페스티벌</p>
-            <p className="ad-name">광화문 마켓</p>
-            <p className="ad-date">12.11 – 1.10</p>
-            <p className="ad-sub">2026.12.11(금) – 2027.01.10(일) · 광화문광장</p>
+      {stage !== 'logo' && (
+        <div className="adfull" style={box}>
+          <div className="full">
+            <img className="ad-art" src="/img/ad-gwanghwamun.jpg" alt="" />
+            <div className="ad-stack">
+              <p className="ad-eye">2026 서울윈터페스티벌</p>
+              <p className="ad-name">광화문 마켓</p>
+              <p className="ad-date">12.11 – 1.10</p>
+              <p className="ad-sub">2026.12.11(금) – 2027.01.10(일) · 광화문광장</p>
+            </div>
+            <p className="ad-note">시안용 예시 광고 · 실제 광고·제휴 아님</p>
           </div>
-          <p className="ad-note">시안용 예시 광고 · 실제 광고·제휴 아님</p>
         </div>
       )}
-      {(
+      {stage !== 'fold' && (
         <div className="logo">
           <svg className="sky" viewBox="0 0 286 606" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
             <path d="M236 58 a26 26 0 1 0 22 40 a21 21 0 1 1 -22 -40z" fill="#FFF1D2" />

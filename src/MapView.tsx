@@ -3,36 +3,49 @@ import { useEffect, useRef, useState } from 'react'
 import type { LatLng } from './core/index.ts'
 import { loadKakaoMaps } from './kakao/index.ts'
 
-export type Feature =
+export type Feature = { id: string } & (
   | { kind: 'me'; pos: LatLng }
   | { kind: 'car'; pos: LatLng; mine?: boolean }
   | { kind: 'spot'; pos: LatLng; label: string }
   | { kind: 'dest'; pos: LatLng }
   | { kind: 'other'; pos: LatLng }
+  | { kind: 'rider'; pos: LatLng } // 찾는 중에 새로 잡힌 같은 방향 승객
   | { kind: 'walk'; path: LatLng[] }
   | { kind: 'route'; path: LatLng[] }
   | { kind: 'radar'; pos: LatLng }
+)
 
 type Props = { features: Feature[]; fit: LatLng[]; fitKey: string; padBottom: number }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any
 
-const CAR_SVG =
-  '<svg width="30" height="20" viewBox="0 0 30 20"><rect x="1" y="1" width="28" height="18" rx="5" fill="#121826"/><rect x="5" y="5" width="7" height="5" rx="1.5" fill="#fff"/><rect x="18" y="5" width="7" height="5" rx="1.5" fill="#fff"/></svg>'
+// 노란 승합차 옆모습. 지붕 위 파란 등 = Owly
+export const VAN_SVG =
+  '<svg width="48" height="28" viewBox="0 0 48 28" aria-hidden="true">' +
+  '<rect x="18" y="1" width="10" height="3.5" rx="1.2" fill="#1D5CF0"/>' +
+  '<path d="M3 20.5V9.5Q3 4.5 8 4.5H32Q35 4.5 37 6.8L43 13Q45 14.2 45 17V20.5Q45 22.5 43 22.5H5Q3 22.5 3 20.5Z" fill="#FFC21A" stroke="#8A6400" stroke-width="1"/>' +
+  '<path d="M8.5 7.5H15V12.5H7V9Q7 7.5 8.5 7.5Z" fill="#26324A"/><rect x="17" y="7.5" width="8.5" height="5" rx="1" fill="#26324A"/>' +
+  '<path d="M27.5 7.5H31.5Q33.5 7.5 34.6 8.8L38 12.5H27.5Z" fill="#26324A"/>' +
+  '<rect x="3.5" y="15.5" width="41" height="1.6" fill="#26324A" opacity=".85"/>' +
+  '<rect x="42.4" y="14" width="2.4" height="2" rx="1" fill="#FFF6C8"/><rect x="3" y="11.5" width="1.6" height="3" fill="#E53935"/>' +
+  '<circle cx="12" cy="22.5" r="3.8" fill="#1B1B1B"/><circle cx="12" cy="22.5" r="1.6" fill="#C9CCD3"/>' +
+  '<circle cx="36" cy="22.5" r="3.8" fill="#1B1B1B"/><circle cx="36" cy="22.5" r="1.6" fill="#C9CCD3"/></svg>'
 
 function html(f: Feature): string {
   switch (f.kind) {
     case 'me':
       return '<div class="mk-me"><i></i></div>'
     case 'car':
-      return `<div class="mk-car${f.mine ? ' mine' : ''}">${CAR_SVG}</div>`
+      return `<div class="mk-car${f.mine ? ' mine' : ''}">${VAN_SVG}${f.mine ? '<span>내 차</span>' : ''}</div>`
     case 'spot':
       return `<div class="mk-spot"><span>${f.label}</span><i></i></div>`
     case 'dest':
       return '<div class="mk-dest"></div>'
     case 'other':
       return '<div class="mk-other"></div>'
+    case 'rider':
+      return '<div class="mk-rider"><i></i></div>'
     case 'radar':
       return '<div class="mk-radar"><i></i><i></i></div>'
     default:
@@ -44,7 +57,7 @@ export default function MapView({ features, fit, fitKey, padBottom }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const [maps, setMaps] = useState<Any | null | undefined>(undefined) // undefined = 불러오는 중, null = 실패
   const map = useRef<Any>(null)
-  const drawn = useRef<Any[]>([])
+  const drawn = useRef(new Map<string, { sig: string; obj: Any }>())
 
   useEffect(() => {
     let alive = true
@@ -63,37 +76,41 @@ export default function MapView({ features, fit, fitKey, padBottom }: Props) {
     map.current = new maps.Map(box.current, { center: new maps.LatLng(c.lat, c.lng), level: 4 })
   }, [maps, fit])
 
-  // 표시 다시 그리기
+  // 표시 그리기. 같은 id는 지우지 않고 옮기기만 한다 (매 틱 새로 만들면 드래그 중 경로가 튀고 애니메이션이 처음부터 다시 돈다)
   useEffect(() => {
     const m = map.current
     if (!maps || !m) return
-    for (const d of drawn.current) d.setMap(null)
-    drawn.current = []
+    const live = drawn.current
+    const seen = new Set<string>()
     for (const f of features) {
+      seen.add(f.id)
+      const old = live.get(f.id)
       if (f.kind === 'walk' || f.kind === 'route') {
-        if (f.path.length < 2) continue
-        drawn.current.push(
-          new maps.Polyline({
-            map: m,
-            path: f.path.map((p) => new maps.LatLng(p.lat, p.lng)),
-            strokeWeight: f.kind === 'route' ? 6 : 4,
-            strokeColor: f.kind === 'route' ? '#1D5CF0' : '#121826',
-            strokeOpacity: f.kind === 'route' ? 0.9 : 0.75,
-            strokeStyle: f.kind === 'route' ? 'solid' : 'shortdot',
-          }),
-        )
+        const sig = f.path.map((p) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`).join(';')
+        if (old?.sig === sig) continue
+        old?.obj.setMap(null)
+        if (f.path.length < 2) { live.delete(f.id); continue }
+        live.set(f.id, { sig, obj: new maps.Polyline({
+          map: m,
+          path: f.path.map((p) => new maps.LatLng(p.lat, p.lng)),
+          strokeWeight: f.kind === 'route' ? 6 : 4,
+          strokeColor: f.kind === 'route' ? '#1D5CF0' : '#121826',
+          strokeOpacity: f.kind === 'route' ? 0.9 : 0.75,
+          strokeStyle: f.kind === 'route' ? 'solid' : 'shortdot',
+        }) })
         continue
       }
-      drawn.current.push(
-        new maps.CustomOverlay({
-          map: m,
-          position: new maps.LatLng(f.pos.lat, f.pos.lng),
-          content: html(f),
-          yAnchor: f.kind === 'spot' ? 1 : 0.5,
-          zIndex: f.kind === 'me' ? 5 : f.kind === 'spot' ? 4 : 3,
-        }),
-      )
+      const content = html(f)
+      const pos = new maps.LatLng(f.pos.lat, f.pos.lng)
+      if (old?.sig === content) { old.obj.setPosition(pos); continue }
+      old?.obj.setMap(null)
+      live.set(f.id, { sig: content, obj: new maps.CustomOverlay({
+        map: m, position: pos, content,
+        yAnchor: f.kind === 'spot' ? 1 : 0.5,
+        zIndex: f.kind === 'me' ? 5 : f.kind === 'spot' || f.kind === 'rider' ? 4 : 3,
+      }) })
     }
+    for (const [id, d] of live) if (!seen.has(id)) { d.obj.setMap(null); live.delete(id) }
   }, [maps, features])
 
   // 단계가 바뀌면 보이는 범위 맞추기
@@ -154,14 +171,18 @@ function DrawnMap({ features, fit, padBottom }: { features: Feature[]; fit: LatL
         switch (f.kind) {
           case 'me':
             return <g key={i}><circle cx={x} cy={y} r={20} fill="#1D5CF0" opacity={0.15} /><circle cx={x} cy={y} r={8} fill="#1D5CF0" stroke="#fff" strokeWidth={3} /></g>
-          case 'radar':
+          case 'rider':
+      return '<div class="mk-rider"><i></i></div>'
+    case 'radar':
             return <g key={i}><circle cx={x} cy={y} r={70} fill="#1D5CF0" opacity={0.08} /><circle cx={x} cy={y} r={130} fill="none" stroke="#1D5CF0" opacity={0.35} /></g>
           case 'other':
             return <circle key={i} cx={x} cy={y} r={7} fill="#5A6272" />
+          case 'rider':
+            return <circle key={i} cx={x} cy={y} r={10} fill="#FF7A1A" stroke="#fff" strokeWidth={3} />
           case 'dest':
             return <circle key={i} cx={x} cy={y} r={8} fill="#fff" stroke="#1D5CF0" strokeWidth={4} />
           case 'car':
-            return <g key={i} transform={`translate(${x - 15} ${y - 10})`}><rect width={30} height={20} rx={5} fill="#121826" /><rect x={5} y={5} width={7} height={5} rx={1.5} fill="#fff" /><rect x={18} y={5} width={7} height={5} rx={1.5} fill="#fff" /></g>
+            return <g key={i} transform={`translate(${x - 15} ${y - 10})`}><rect width={30} height={20} rx={5} fill="#FFC21A" stroke="#8A6400" /><rect x={5} y={5} width={7} height={5} rx={1.5} fill="#26324A" /><rect x={18} y={5} width={7} height={5} rx={1.5} fill="#26324A" /></g>
           case 'spot':
             return (
               <g key={i}>

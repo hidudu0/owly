@@ -70,7 +70,7 @@
   <p class="help">조작으로 원하는 화면까지 간 뒤 핀(클릭)이나 구역(드래그)을 고르세요. 핀·구역 모드에서는 앱 시간이 멈춥니다. 댓글 입력 중 <kbd>Enter</kbd> 저장, <kbd>Shift+Enter</kbd> 줄바꿈, <kbd>Esc</kbd> 취소.</p>
 </div>
 <script>
-const NAMES = { logo: '로고 스플래시', ad: '광고 스플래시', idle: '홈', quote: '홈 (도착지 선택됨)', noService: '승차 지점 없음', picker: '도착지 검색', searching: '같이 갈 사람 찾기', walking: '승차 지점까지 걷기', boarding: '탑승 대기', onboard: '타고 가기', arrived: '하차·결제', unmatched: '매칭 실패', cancelled: '취소됨', blocked: '이용 정지' }
+const NAMES = { logo: '로고 스플래시', ad: '광고 스플래시', idle: '홈', quote: '홈 (도착지 선택됨)', noService: '승차 지점 없음', picker: '도착지 검색', searching: '같이 갈 사람 찾기', walking: '승차 지점까지 걷기', boarding: '탑승 대기', onboard: '타고 가기', arrived: '하차·결제', unmatched: '매칭 실패', cancelled: '취소됨', blocked: '이용 정지', menu: '메뉴', call: '기사님 전화', nav: '길 안내', history: '이용내역', benefits: '혜택', me: '내 정보', pay: '결제 수단', safety: '안심 설정', rules: '취소·노쇼 규정', help: '고객센터' }
 const name = (s) => NAMES[s] || s || '-'
 const $ = (id) => document.getElementById(id)
 const app = $('app'), layer = $('layer'), phone = $('phone'), stage = $('stage')
