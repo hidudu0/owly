@@ -118,7 +118,7 @@ export function vehiclePins(w: World): VehiclePin[] {
   return Object.values(w.sim.vehicles).map((v) => {
     const l = v.legs.find((x) => x.t0 <= w.now && w.now < x.t1)
     const leg = l && { from: l.from, to: l.to, k: (w.now - l.t0) / (l.t1 - l.t0) }
-    return { id: v.id, pos: posAt(v.legs, w.now, w.hotspot.center), busy: busy.has(v.id), ...(leg && { leg }) }
+    return { id: v.id, pos: posAt(v.legs, w.now, v.home), busy: busy.has(v.id), ...(leg && { leg }) }
   })
 }
 

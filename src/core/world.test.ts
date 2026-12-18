@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createWorld, DEFAULT_CONFIG, myView, nightReport, reduce, riderFare, vehiclePins } from './index.ts'
 import type { Action, Config, DestinationPool, Hotspot, LatLng, MyView, Place, Spot, World } from './index.ts'
-import { driveKm, haversineKm } from './geo.ts'
+import { driveKm, driveMin, haversineKm } from './geo.ts'
 
 // 같은 경도 위의 점은 haversine 거리가 위도 차이 × 111.195km
 const M_PER_DEG = (6371.0088 * 1000 * Math.PI) / 180
@@ -84,6 +84,18 @@ describe('my ride with the confirmed rules (7-min gather, min 3, 250m walk)', ()
     expect(myView(w)).toEqual({ tag: 'unmatched', dest: home })
     expect(Object.keys(w.trips)).toHaveLength(0)
     expect(act(w, { type: 'reset' }).sim.me.tag).toBe('idle')
+  })
+
+  it('the van drives from its own home to the pickup spot, taking the drive time', () => {
+    const far = north(1000)
+    let w = createWorld({ seed: 7, startAt: 60, hotspot, spots, destinations, fakeRiders: false, companions: 3, homes: [far] })
+    w = until(act(w, search(), { type: 'reserve' }), 'walking')
+    const wk = myView(w)
+    if (wk.tag !== 'walking') throw new Error(wk.tag)
+    const drive = driveMin(driveKm(far, north(200), w.config), w.config)
+    expect(wk.vehicleInMin).toBeGreaterThan(drive - 0.25)
+    expect(wk.vehicleInMin).toBeLessThanOrEqual(drive)
+    expect(vehiclePins(w).find((p) => p.leg)?.leg).toMatchObject({ from: far, to: north(200) })
   })
 
   it('no pickup point within 250m → noService', () => {

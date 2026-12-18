@@ -80,18 +80,18 @@ function newTrip(w: World, origin: LatLng) {
   if (!spot) return null
 
   const d = cfg.dispatch
-  const approach = driveMin(driveKm(w.hotspot.center, spot.pos, cfg), cfg)
+  const approach = (home: LatLng) => driveMin(driveKm(home, spot.pos, cfg), cfg) // 차는 자기 home에서 출발한다
   if (d.kind === 'gather') {
     // 모으는 동안은 차를 잡지 않는다. 마감에 3명 이상이면 그때 가장 빨리 오는 차를 붙인다 (world.ts assignVehicle). 여기 값은 견적
     const departAt = w.now + d.windowMin
-    const atSpot = Math.min(...Object.values(w.sim.vehicles).map((v) => Math.max(departAt, v.freeAt))) + approach
+    const atSpot = Math.min(...Object.values(w.sim.vehicles).map((v) => Math.max(departAt, v.freeAt) + approach(v.home)))
     return { spot, walk, vehicleId: '', atSpot, departAt }
   }
   const held = new Set(Object.values(w.trips).filter((t) => !t.departed).map((t) => t.vehicleId))
   let vehicleId = ''
   let atSpot = Infinity
   for (const v of Object.values(w.sim.vehicles)) {
-    const t = Math.max(w.now, v.freeAt) + approach
+    const t = Math.max(w.now, v.freeAt) + approach(v.home)
     if (!held.has(v.id) && t < atSpot) [vehicleId, atSpot] = [v.id, t]
   }
   if (!vehicleId) return null

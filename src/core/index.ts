@@ -40,6 +40,7 @@ export type WorldInit = {
   config?: Partial<Config>
   fakeRiders?: boolean // 기본 true. false면 나 혼자만 있는 세계
   companions?: number // 데모용. 내가 호출하면 모으는 시간 안에 같은 방향 가짜 승객을 이만큼 붙인다 (기본 0)
+  homes?: LatLng[] // 차마다 쉬는 자리 (차 i = homes[(i-1) % 개수]). 없으면 핫플 중심
 }
 
 export type SpotPin = { spot: Spot; tripId: string; joined: number; seats: number; departAt: Min }

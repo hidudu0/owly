@@ -7,8 +7,8 @@ import type { LatLng, Min, Place, Proposal, Settlement, Trip } from './types.ts'
 
 /** 차가 한 구간을 직선으로 달린다. 화면의 차 위치는 이걸 보간한다. */
 export type Leg = { from: LatLng; to: LatLng; t0: Min; t1: Min; tripId: string }
-/** freeAt = 핫플 중심에 돌아와 비는 시각 */
-export type Vehicle = { id: string; plate: string; driver: string; legs: Leg[]; freeAt: Min }
+/** home = 쉬는 자리. 배차되면 여기서 출발하고, 다 내려 주면 여기로 돌아온다. freeAt = home에 돌아와 비는 시각 */
+export type Vehicle = { id: string; plate: string; driver: string; home: LatLng; legs: Leg[]; freeAt: Min }
 
 /** 운행 진행 단계. Trip은 공개 타입이라 진행 상태는 여기 둔다. */
 export type TripRun =
@@ -60,7 +60,8 @@ export function createWorld(init: WorldInit): World {
     // 데모용 예시 번호판·기사 이름 (실제 아님)
     const plate = `서울 70바 ${String(1234 + i * 1111).slice(-4)}`
     const driver = `${DRIVERS[(i - 1) % DRIVERS.length]}○○ 기사님`
-    vehicles[`v${i}`] = { id: `v${i}`, plate, driver, legs: [], freeAt: init.startAt }
+    const home = init.homes?.length ? init.homes[(i - 1) % init.homes.length] : init.hotspot.center
+    vehicles[`v${i}`] = { id: `v${i}`, plate, driver, home, legs: [], freeAt: init.startAt }
   }
   const w: World = {
     now: init.startAt, config, hotspot: init.hotspot, spots: init.spots, destinations: init.destinations,
@@ -193,21 +194,23 @@ function closeGather(w: World, trip: Trip, run: Extract<TripRun, { phase: 'waiti
   removeTrip(w, trip)
 }
 
-/** 출발이 정해진 운행에 가장 빨리 스팟에 올 수 있는 차를 붙인다. 다른 운행에 잡힌 차뿐이면 1분 뒤 다시 본다.
+/** 출발이 정해진 운행에 가장 빨리 스팟에 올 수 있는 차를 붙인다. 차는 자기 home에서 출발한다. 다른 운행에 잡힌 차뿐이면 1분 뒤 다시 본다.
  *  ponytail: 1분마다 다시 보기. 차가 많아지면 차가 풀리는 시각에 깨우는 방식으로 바꾼다 */
 function assignVehicle(w: World, trip: Trip, run: Extract<TripRun, { phase: 'waiting' }>): void {
   const held = new Set(Object.values(w.trips).filter((t) => t.vehicleId && !t.departed).map((t) => t.vehicleId))
-  const approach = driveMin(driveKm(w.hotspot.center, trip.spot.pos, w.config), w.config)
   let best: Vehicle | undefined
-  for (const v of Object.values(w.sim.vehicles)) if (!held.has(v.id) && (!best || v.freeAt < best.freeAt)) best = v
+  let atSpot = Infinity
+  for (const v of Object.values(w.sim.vehicles)) {
+    const t = Math.max(w.now, v.freeAt) + driveMin(driveKm(v.home, trip.spot.pos, w.config), w.config)
+    if (!held.has(v.id) && t < atSpot) [best, atSpot] = [v, t]
+  }
   if (!best) {
     run.retryAt = w.now + 1
     return
   }
-  const t0 = Math.max(w.now, best.freeAt)
-  best.legs.push({ from: w.hotspot.center, to: trip.spot.pos, t0, t1: t0 + approach, tripId: trip.id })
+  best.legs.push({ from: best.home, to: trip.spot.pos, t0: Math.max(w.now, best.freeAt), t1: atSpot, tripId: trip.id })
   trip.vehicleId = best.id
-  run.vehicleAtSpot = t0 + approach
+  run.vehicleAtSpot = atSpot
   delete run.retryAt
 }
 
@@ -235,7 +238,7 @@ function depart(w: World, trip: Trip): void {
   const cfg = w.config
   const t = w.now
   const v = w.sim.vehicles[trip.vehicleId]
-  const path = [trip.spot.pos, ...trip.dropOrder.map((id) => w.riders[id].request.dest.pos), w.hotspot.center]
+  const path = [trip.spot.pos, ...trip.dropOrder.map((id) => w.riders[id].request.dest.pos), v.home]
   const legs: Leg[] = []
   for (let i = 1, t0 = t; i < path.length; i++) {
     const t1 = t0 + driveMin(driveKm(path[i - 1], path[i], cfg), cfg)
@@ -285,10 +288,10 @@ function removeTrip(w: World, trip: Trip): void {
   v.legs = v.legs.filter((l) => l.tripId !== trip.id || l.t0 < w.now)
   const last = v.legs.at(-1)
   if (last?.tripId === trip.id) {
-    const here = posAt(v.legs, w.now, w.hotspot.center)
+    const here = posAt(v.legs, w.now, v.home)
     if (last.t1 > w.now) [last.to, last.t1] = [here, w.now]
-    const t1 = w.now + driveMin(driveKm(here, w.hotspot.center, w.config), w.config)
-    v.legs.push({ from: here, to: w.hotspot.center, t0: w.now, t1, tripId: trip.id })
+    const t1 = w.now + driveMin(driveKm(here, v.home, w.config), w.config)
+    v.legs.push({ from: here, to: v.home, t0: w.now, t1, tripId: trip.id })
     v.freeAt = t1
   }
   delete w.trips[trip.id]
@@ -380,8 +383,8 @@ function book(w: World, origin: LatLng, dest: Place, isMe: boolean, p: Plan): st
     const v = w.sim.vehicles[p.vehicleId] // gather면 없음 (마감 때 붙임)
     if (v) {
       const t0 = Math.max(w.now, v.freeAt)
-      atSpot = t0 + driveMin(driveKm(w.hotspot.center, o.spot.pos, w.config), w.config)
-      v.legs.push({ from: w.hotspot.center, to: o.spot.pos, t0, t1: atSpot, tripId })
+      atSpot = t0 + driveMin(driveKm(v.home, o.spot.pos, w.config), w.config)
+      v.legs.push({ from: v.home, to: o.spot.pos, t0, t1: atSpot, tripId })
     }
     w.trips[tripId] = { id: tripId, spot: o.spot, createdAt: w.now, departAt: p.tripDepartAt, vehicleId: p.vehicleId, riderIds: [], dropOrder: [], departed: false }
     w.sim.runs[tripId] = { phase: 'waiting', vehicleAtSpot: atSpot, gathered: w.config.dispatch.kind !== 'gather' }

@@ -87,22 +87,19 @@ function onRoad(l: Leg): { pos: LatLng; heading: number; track: Track } {
   return { ...along(track.path, track.f), track }
 }
 const lastHeading = new Map<string, number>()
-const lastPos = new Map<string, LatLng>() // 내려 주느라 멈춘 차는 달리던 도로 위 자리에 그대로 둔다
-// 쉬는 차는 홍대 근처 지하철 출구 승차 지점(큰길)에 세운다. 방향은 그 지점에서 출발하는 도로의 첫 구간
-const PARK = (spots as Spot[]).filter((s) => s.name.includes('출구')).map((s) => s.pos)
-  .sort((a, b) => Math.hypot(a.lat - HOT.center.lat, a.lng - HOT.center.lng) - Math.hypot(b.lat - HOT.center.lat, b.lng - HOT.center.lng))
-const parkOf = (id: string) => PARK[(Number(id.slice(1)) - 1) % PARK.length]
+const lastLeg = new Map<string, Leg>() // 차마다 마지막으로 달린 구간. 서 있는 차는 그 도로의 끝(도로 위 자리)에 세운다
 const same = (a: LatLng, b: LatLng) => Math.abs(a.lat - b.lat) + Math.abs(a.lng - b.lng) < 1e-6
-// core는 쉬는 차를 핫플 한가운데(역 교차로 안)에 둔다. 지도에서는 차마다 자기 출구에 세우므로, 한가운데를 오가는 구간도 그 출구에서 시작하고 끝낸다.
-// 한가운데에서 출발시키면 카카오가 66m 거리를 유턴 1km 길로 줘서, 1초 남짓한 배차 구간 동안 차가 그 길을 튀듯 돌았다
-const atPark = (id: string, p: LatLng) => (same(p, HOT.center) ? parkOf(id) : p)
+// 차가 쉬는 자리. 배차되면 여기서 승차 지점까지 도로로 달려온다. 홍대입구역 8번 출구까지 직선 589·777·911m이고,
+// 카카오 도로가 직선의 1.1~1.3배라 core의 추정 시간(직선 × 1.3, 시속 30km)과 지도 속 달리는 길이 맞는다.
+// 역 바로 옆에 세우면 중앙분리대 때문에 카카오가 짧은 거리를 유턴 1km 길로 줘서 차가 1초 만에 그 길을 돌았다
+const HOMES = ['kakao-13119597', 'kakao-18118265', 'kakao-11289790'].map((id) => (spots as Spot[]).find((s) => s.id === id)!.pos)
 
 const short = (name: string) => name.replace(/^(집|현재 위치) · /, '')
 
 function newWorld(origin: Place, dest: Place): World {
   let w = createWorld({
     seed: Date.now() % 100000, startAt: START - 10, hotspot: HOT, spots: spots as Spot[],
-    destinations: destinations as DestinationPool, companions: 3,
+    destinations: destinations as DestinationPool, companions: 3, homes: HOMES,
   })
   w = reduce(w, { type: 'tick', dtMin: 10 }) // 차와 다른 승객이 움직이는 밤으로 시작
   return reduce(w, { type: 'search', origin: origin.pos, dest })
@@ -187,16 +184,15 @@ export default function App({ onClock }: { onClock?: (t: string) => void } = {})
     ? [trip.spot.pos, ...trip.dropOrder.map((id) => w.riders[id].request.dest.pos)] : null
   const stopsKey = stops?.map((p) => `${p.lat},${p.lng}`).join(';') ?? ''
   const cars = vehiclePins(w).map((c) => {
-    const leg = c.leg && { ...c.leg, from: atPark(c.id, c.leg.from), to: atPark(c.id, c.leg.to) }
-    if (!leg || same(leg.from, leg.to)) {
-      // 서 있는 차: 쉬는 차는 자기 출구, 태우거나 내려 주느라 선 차는 달리던 도로 위 마지막 자리
-      const pos = leg ? leg.from : same(c.pos, HOT.center) ? parkOf(c.id) : lastPos.get(c.id) ?? c.pos
-      lastPos.set(c.id, pos)
+    if (!c.leg || same(c.leg.from, c.leg.to)) {
+      // 서 있는 차: 방금 끝낸 구간이 있으면 그 도로의 끝, 없으면 core 자리 (쉬는 차는 자기 자리)
+      const l = lastLeg.get(c.id)
+      const pos = (l && same(l.to, c.pos) && road(l)?.at(-1)) || c.pos
       return { ...c, pos, heading: lastHeading.get(c.id) ?? onRoad({ from: pos, to: HOT.center, k: 0 }).heading }
     }
-    const r = onRoad(leg)
+    lastLeg.set(c.id, c.leg)
+    const r = onRoad(c.leg)
     lastHeading.set(c.id, r.heading)
-    lastPos.set(c.id, r.pos)
     return { ...c, pos: r.pos, heading: r.heading, track: r.track }
   })
 
@@ -233,7 +229,7 @@ export default function App({ onClock }: { onClock?: (t: string) => void } = {})
   // 타고 가는 길: 카카오 길찾기(배포 환경) 또는 직선. 같은 길을 지도에 그리고 차도 그 위를 달린다
   useEffect(() => {
     if (!stops) return
-    if (trip!.vehicleId) road({ from: stops.at(-1)!, to: parkOf(trip!.vehicleId) }) // 다 내려 주고 자기 출구로 돌아가는 길
+    if (trip!.vehicleId) road({ from: stops.at(-1)!, to: w.sim.vehicles[trip!.vehicleId].home }) // 다 내려 주고 쉬는 자리로 돌아가는 길
     let live = true
     ride(stops).then((legs) => live && setRoute({ key: stopsKey, legs }))
     return () => { live = false }
@@ -320,7 +316,8 @@ function mapFor(v: MyView, w: World, trip: World['trips'][string] | undefined, r
       if (myCar) f.push(car(myCar))
       f.push({ id: 'spot', kind: 'spot', pos: v.spot.pos, label: '여기서 타요' })
       f.push({ id: 'me', kind: 'me', pos: mePos })
-      return { features: f, fit: [origin, v.spot.pos], fitKey: `walk-${v.spot.id}` }
+      // 배차된 차가 쉬는 자리에서 달려오는 모습이 보이게 차도 화면에 넣는다
+      return { features: f, fit: [origin, v.spot.pos, ...(myCar ? [myCar.pos] : [])], fitKey: `walk-${v.spot.id}-${myCar?.id ?? ''}` }
     }
     case 'onboard': {
       const drops = trip!.dropOrder.map((id) => w.riders[id].request.dest.pos)
@@ -343,7 +340,8 @@ function mapFor(v: MyView, w: World, trip: World['trips'][string] | undefined, r
     default:
       carsAll()
       f.push({ id: 'me', kind: 'me', pos: origin })
-      return { features: f, fit: [origin], fitKey: `home-${origin.lat}` }
+      // 쉬는 차(내 위치 1.5km 안)도 화면에 넣는다. 차는 역에서 0.6~0.9km 떨어진 자리에서 쉰다
+      return { features: f, fit: [origin, ...cars.filter((c) => !c.busy && Math.hypot(c.pos.lat - origin.lat, (c.pos.lng - origin.lng) * 0.79) < 0.0135).map((c) => c.pos)], fitKey: `home-${origin.lat}` }
   }
 }
 
