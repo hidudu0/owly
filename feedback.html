@@ -76,10 +76,10 @@ const $ = (id) => document.getElementById(id)
 const app = $('app'), layer = $('layer'), phone = $('phone'), stage = $('stage')
 let comments = [], mode = 'use', hold = false, screen = '', draft = null, hot = null
 
-// 화면 높이에 맞춰 폰을 줄인다
+// 폰을 창 높이에 맞춰 줄이거나 키운다. 브라우저 확대·축소와 상관없이 창에서 차지하는 비율이 같다
 let scale = 1
 function fit() {
-  scale = Math.min(1, (innerHeight - 48) / 852)
+  scale = (0.94 * innerHeight) / 852
   phone.style.transform = `scale(${scale})`
   stage.style.width = 393 * scale + 'px'; stage.style.height = 852 * scale + 'px'
 }

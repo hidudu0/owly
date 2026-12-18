@@ -1,5 +1,8 @@
 // PC에서는 화면 가운데 아이폰을 그리고, 홈 화면의 Owly 아이콘을 눌러 앱을 연다.
-// 폰(좁은 화면)에서는 틀 없이 앱만 띄운다. ?embed = 피드백 모드용: 아이폰 화면만 (몸체는 feedback.html이 그린다)
+// 아이폰 화면은 ?embed(화면만)를 iframe으로 띄워 늘 393×852로 그리고, 아이폰을 통째로 창 크기에 맞춰 줄이거나 키운다.
+// 그래서 브라우저 확대·축소나 창 크기가 달라도 화면 속 배치가 같고, 창에서 차지하는 비율도 같다.
+// iframe 안은 자기 좌표를 써서 배율이 지도 끌기·앱 여는 애니메이션의 계산을 흐트러뜨리지 않는다.
+// 폰에서는 틀 없이 앱만 띄운다. feedback.html도 같은 ?embed 화면을 쓴다
 // 치수는 iPhone 15·16 (393×852pt): 위 안전 영역 59, 상태 표시줄 54, 아래 34, 다이내믹 아일랜드 126×37 (위에서 11)
 import { Search } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -7,41 +10,46 @@ import type { CSSProperties } from 'react'
 import App from './App.tsx'
 
 const EMBED = new URLSearchParams(location.search).has('embed')
-const WIDE = '(min-width: 640px) and (min-height: 600px)'
-const sizeFor = () => {
-  const h = Math.min(852, Math.max(620, window.innerHeight - 90))
-  return { h, w: Math.round((h * 393) / 852) }
-}
+// 폰 = 손가락이 주 입력이고 화면이 작은 기기. 창 크기로 고르면 브라우저를 확대만 해도 폰 화면으로 바뀌어서 기기로 고른다
+const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600
+// 아이폰(화면 393×852 + 테두리 12씩)과 아래 안내 문구가 창의 95%에 들어가는 배율. 여백도 비율이라 확대·축소해도 크기가 같다
+const fit = () => 0.95 * Math.min(innerHeight / (852 + 24 + 46), innerWidth / (393 + 24 + 20))
 
 export default function Phone() {
-  const [wide, setWide] = useState(() => matchMedia(WIDE).matches)
+  if (EMBED) return <Device />
+  if (PHONE || window.self !== window.top) return <App />
+  return <Desk />
+}
+
+function Desk() {
+  const [k, setK] = useState(fit)
   useEffect(() => {
-    const m = matchMedia(WIDE)
-    const on = () => setWide(m.matches)
-    m.addEventListener('change', on)
-    return () => m.removeEventListener('change', on)
+    const on = () => setK(fit())
+    addEventListener('resize', on)
+    return () => removeEventListener('resize', on)
   }, [])
-  if (EMBED) return <Device embed />
-  if (!wide || window.self !== window.top) return <App />
-  return <Device />
+  return (
+    <div className="desk">
+      <div className="desk-body" style={{ transform: `translate(-50%, -50%) scale(${k})` }}>
+        <div className="iphone">
+          <span className="side s1" /><span className="side s2" /><span className="side s3" /><span className="side s4" />
+          <iframe src="/?embed" title="Owly" />
+        </div>
+        <p className="desk-note">아이폰 속 <b>Owly</b>를 눌러 시작하세요 · 아래 막대를 누르면 홈 화면으로 · Made by <b>CRAVE</b></p>
+      </div>
+    </div>
+  )
 }
 
 type State = 'home' | 'launch' | 'app' | 'closing'
 const EASE = 'cubic-bezier(.3,.8,.2,1)'
 
-function Device({ embed = false }: { embed?: boolean }) {
-  const [size, setSize] = useState(sizeFor)
+function Device() {
   const [state, setState] = useState<State>('home')
   const [clock, setClock] = useState('1:05')
   const [zoom, setZoom] = useState<{ style: CSSProperties; cut: number; w: number } | null>(null)
   const screen = useRef<HTMLDivElement>(null)
   const icon = useRef<HTMLSpanElement>(null)
-
-  useEffect(() => {
-    const on = () => setSize(sizeFor())
-    addEventListener('resize', on)
-    return () => removeEventListener('resize', on)
-  }, [])
 
   // 실제 아이폰처럼 앱 화면이 아이콘 자리에서 커진다. 앱은 처음부터 떠 있어서 첫 화면(로고)이 그대로 커지고, 아이콘은 그 위에서 사라진다
   const open = () => {
@@ -69,8 +77,8 @@ function Device({ embed = false }: { embed?: boolean }) {
     setTimeout(() => { setState('home'); setClock('1:05') }, 320)
   }
 
-  const shown = (
-    <div className={`screen ${embed ? 'embed' : ''}`} ref={screen} style={{ '--st': '59px', '--sb': '34px' } as CSSProperties}>
+  return (
+    <div className="screen" ref={screen} style={{ '--st': '59px', '--sb': '34px' } as CSSProperties}>
       {(state === 'home' || state === 'launch') && (
         <div className="home-scr" data-screen={state === 'home' ? 'iphone-home' : undefined}>
           <div className="icons">
@@ -98,16 +106,6 @@ function Device({ embed = false }: { embed?: boolean }) {
       </div>
       <span className="island" />
       <button className="homebar" aria-label="홈 화면으로" onClick={close} />
-    </div>
-  )
-  if (embed) return shown
-  return (
-    <div className="desk">
-      <div className="iphone" style={{ width: size.w + 24, height: size.h + 24 }}>
-        <span className="side s1" /><span className="side s2" /><span className="side s3" /><span className="side s4" />
-        {shown}
-      </div>
-      <p className="desk-note">아이폰 속 <b>Owly</b>를 눌러 시작하세요 · 아래 막대를 누르면 홈 화면으로 · Made by <b>CRAVE</b></p>
     </div>
   )
 }
