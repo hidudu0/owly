@@ -149,7 +149,15 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .ev-stack .ev-sub { margin-top: 9px; font-size: 13px; color: rgba(255,255,255,.94); }
 .ev-note { position: absolute; z-index: 2; left: 0; right: 0; bottom: calc(18px + var(--sb)); text-align: center; font-size: 10px; color: rgba(255,255,255,.62); }
 @keyframes up { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .street .zoom, .logo b, .logo small, .ev-art, .ev-stack p, .mini, .mk-radar i { animation: none !important; } }
+/* 광고가 배너로 줄어든 뒤 뜨는 서비스 소개: 첫 화면과 같은 밤하늘 + 올리 */
+.dim.intro { display: grid; place-items: center; padding: 24px; }
+.intro-card { position: relative; width: 100%; max-width: 300px; border-radius: 22px; overflow: hidden; background: #fff; text-align: center; animation: up .35s cubic-bezier(.2,.7,.2,1) backwards; }
+.intro-art { padding: 30px 0 16px; background: radial-gradient(circle at 50% 58%, rgba(255,196,60,.32), rgba(255,196,60,0) 55%), linear-gradient(#141C45, #0B1026); }
+.intro-art img { display: block; width: 150px; height: auto; margin: 0 auto; transform: translateX(6%); }
+.intro-card p { padding: 20px 18px 24px; font-size: 16px; font-weight: 600; line-height: 1.55; word-break: keep-all; }
+.intro-card p b { color: var(--ac); }
+.intro-x { position: absolute; z-index: 1; top: 6px; right: 6px; width: 44px; height: 44px; display: grid; place-items: center; border: 0; background: none; color: #FFF4D6; }
+@media (prefers-reduced-motion: reduce) { .street .zoom, .logo b, .logo small, .ev-art, .ev-stack p, .mini, .mk-radar i, .intro-card { animation: none !important; } }
 .ico.plain { width: 42px; }
 
 /* 지도: 찾는 중 새로 잡힌 승객 */

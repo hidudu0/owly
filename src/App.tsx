@@ -134,6 +134,8 @@ const TABS: [PageId | null, string, typeof House][] = [[null, '홈', House], ['h
 /** onClock: 아이폰 틀(Phone.tsx)의 상태 표시줄 시계를 앱 안 시각에 맞춘다 */
 export default function App({ onClock }: { onClock?: (t: string) => void } = {}) {
   const [boot, setBoot] = useState<Boot>('logo')
+  // 광고가 배너로 줄어든 뒤 한 번 뜨는 서비스 소개 팝업
+  const [intro, setIntro] = useState(true)
   const [origin, setOrigin] = useState<Place>(HERE)
   const [dest, setDest] = useState<Place>(PRESETS[0])
   const ask = useRef({ origin: HERE, dest: PRESETS[0] })
@@ -255,7 +257,9 @@ export default function App({ onClock }: { onClock?: (t: string) => void } = {})
   const onHome = v.tag === 'quote' || v.tag === 'idle' || v.tag === 'noService'
   const tabPage = page === 'history' || page === 'benefits' || page === 'me'
   const showTabs = onHome && (!page || tabPage)
+  const showIntro = intro && (boot === 'home' || boot === 'closed')
   const screen = boot === 'logo' || boot === 'ad' ? boot
+    : showIntro ? 'intro'
     : overlay ?? page ?? (picking ? 'picker' : v.tag)
   const go = (p: PageId | null) => { setOverlay(null); setPage(p) }
   return (
@@ -287,6 +291,15 @@ export default function App({ onClock }: { onClock?: (t: string) => void } = {})
       {overlay === 'call' && (v.tag === 'walking' || v.tag === 'boarding') && <CallScreen vehicle={v.vehicle} onEnd={() => setOverlay(null)} />}
       {overlay === 'nav' && v.tag === 'walking' && <NavScreen from={mePos} path={walkPath} v={v} onClose={() => setOverlay(null)} />}
       {(boot === 'logo' || boot === 'ad' || boot === 'fold') && <Splash stage={boot} />}
+      {showIntro && (
+        <div className="dim intro" onClick={() => setIntro(false)}>
+          <div className="intro-card" role="dialog" aria-modal="true" aria-label="Owly 소개" onClick={(e) => e.stopPropagation()}>
+            <button className="intro-x" type="button" onClick={() => setIntro(false)} aria-label="닫기"><X size={22} /></button>
+            <div className="intro-art"><img src="/img/olly-lantern.png" alt="택시 랜턴을 든 올리" width={480} height={465} /></div>
+            <p>올리는 근처에 있는 사람들을 픽업해서<br />각자 <b>집 앞</b>으로 데려다주는 서비스예요</p>
+          </div>
+        </div>
+      )}
       {noti && <Noti key={noti.id} title={noti.title} body={noti.body} onDone={() => setNoti(null)} />}
     </div>
   )
