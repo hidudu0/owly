@@ -51,16 +51,22 @@ const mmss = (sec: number) => {
 // 차는 core가 준 직선 구간(leg)을 카카오 길찾기 도로로 바꿔 그 위를 달린다. 구간마다 한 번만 묻는다
 type Leg = NonNullable<ReturnType<typeof vehiclePins>[number]['leg']>
 const roads = new Map<string, LatLng[] | 'wait'>()
-const legKey = (l: Leg) => `${l.from.lat.toFixed(5)},${l.from.lng.toFixed(5)}>${l.to.lat.toFixed(5)},${l.to.lng.toFixed(5)}`
-function onRoad(l: Leg): { pos: LatLng; heading: number; track: Track } {
+const legKey = (l: { from: LatLng; to: LatLng }) => `${l.from.lat.toFixed(5)},${l.from.lng.toFixed(5)}>${l.to.lat.toFixed(5)},${l.to.lng.toFixed(5)}`
+/** 구간 도로 모양. 처음 물으면 받아 오기 시작하고, 오기 전에는 undefined */
+function road(l: { from: LatLng; to: LatLng }): LatLng[] | undefined {
   const key = legKey(l)
-  const path = roads.get(key)
-  if (path === undefined) {
+  if (!roads.has(key)) {
     roads.set(key, 'wait')
     getRoute([l.from, l.to]).then((r) => roads.set(key, r.path.length > 1 ? r.path : [l.from, l.to]))
   }
+  const path = roads.get(key)
+  return Array.isArray(path) ? path : undefined
+}
+function onRoad(l: Leg): { pos: LatLng; heading: number; track: Track } {
+  const key = legKey(l)
+  const path = road(l)
   // 도로 모양이 오기 전에는 구간 처음에 서 있는다 (직선으로 가다 도로로 튀지 않게)
-  const track = Array.isArray(path) ? { key, path, f: Math.max(0, Math.min(1, l.k)) } : { key, path: [l.from, l.to], f: 0 }
+  const track = path ? { key, path, f: Math.max(0, Math.min(1, l.k)) } : { key, path: [l.from, l.to], f: 0 }
   return { ...along(track.path, track.f), track }
 }
 const lastHeading = new Map<string, number>()
@@ -154,6 +160,11 @@ export default function App({ onClock }: { onClock?: (t: string) => void } = {})
   const v = myView(w)
   const me = w.sim.me.tag === 'rider' ? w.riders[w.sim.me.riderId] : undefined
   const trip = me && 'tripId' in me.status ? w.trips[me.status.tripId] : undefined
+  // 내 차가 갈 구간(승차 지점 → 내릴 곳들 → 홍대)의 도로를 미리 받아 둔다. 구간이 바뀔 때 길을 기다리느라 서지 않게
+  if (trip && (v.tag === 'walking' || v.tag === 'boarding' || v.tag === 'onboard')) {
+    const stops = [trip.spot.pos, ...trip.dropOrder.map((id) => w.riders[id].request.dest.pos), HOT.center]
+    stops.slice(1).forEach((to, i) => road({ from: stops[i], to }))
+  }
   const cars = vehiclePins(w).map((c) => {
     const parked = !c.leg && Math.abs(c.pos.lat - HOT.center.lat) + Math.abs(c.pos.lng - HOT.center.lng) < 1e-6
     if (!c.leg && !parked) return { ...c, pos: lastPos.get(c.id) ?? c.pos, heading: lastHeading.get(c.id) ?? 0 }
