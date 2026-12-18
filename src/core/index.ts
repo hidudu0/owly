@@ -43,7 +43,8 @@ export type WorldInit = {
 }
 
 export type SpotPin = { spot: Spot; tripId: string; joined: number; seats: number; departAt: Min }
-export type VehiclePin = { id: string; pos: LatLng; busy: boolean }
+/** leg: 지금 달리는 구간과 진행률 k (0~1). 화면이 실제 도로를 따라 그릴 때 쓴다. 서 있으면 없음 */
+export type VehiclePin = { id: string; pos: LatLng; busy: boolean; leg?: { from: LatLng; to: LatLng; k: number } }
 
 /** 하룻밤 결과. kpi.ts와 발표 숫자가 여기서 나온다. */
 export type NightReport = {

@@ -5,7 +5,7 @@ import { loadKakaoMaps } from './kakao/index.ts'
 
 export type Feature = { id: string } & (
   | { kind: 'me'; pos: LatLng }
-  | { kind: 'car'; pos: LatLng; mine?: boolean }
+  | { kind: 'car'; pos: LatLng; mine?: boolean; heading?: number } // heading: 북쪽 0°, 시계 방향
   | { kind: 'spot'; pos: LatLng; label: string }
   | { kind: 'dest'; pos: LatLng }
   | { kind: 'other'; pos: LatLng }
@@ -32,12 +32,22 @@ export const VAN_SVG =
   '<circle cx="12" cy="22.5" r="3.8" fill="#1B1B1B"/><circle cx="12" cy="22.5" r="1.6" fill="#C9CCD3"/>' +
   '<circle cx="36" cy="22.5" r="3.8" fill="#1B1B1B"/><circle cx="36" cy="22.5" r="1.6" fill="#C9CCD3"/></svg>'
 
+// 지도 위 노란 승합차 (위에서 본 모습, 앞이 위쪽). 도로 방향대로 돌린다
+const TOP_VAN_SVG =
+  '<svg class="van-top" width="22" height="38" viewBox="0 0 22 38" aria-hidden="true">' +
+  '<rect x="1" y="1" width="20" height="36" rx="6" fill="#FFC21A" stroke="#8A6400"/>' +
+  '<path d="M4 9Q11 6 18 9L17 14H5Z" fill="#26324A"/>' +
+  '<rect x="4.5" y="16" width="13" height="13" rx="2" fill="#F2B000"/>' +
+  '<rect x="8" y="20.5" width="6" height="3" rx="1" fill="#1D5CF0"/>' +
+  '<path d="M5 31H17L17.5 35Q11 36.5 4.5 35Z" fill="#26324A"/>' +
+  '<rect x="2.5" y="2" width="4" height="2" rx="1" fill="#FFF6C8"/><rect x="15.5" y="2" width="4" height="2" rx="1" fill="#FFF6C8"/></svg>'
+
 function html(f: Feature): string {
   switch (f.kind) {
     case 'me':
       return '<div class="mk-me"><i></i></div>'
     case 'car':
-      return `<div class="mk-car${f.mine ? ' mine' : ''}">${VAN_SVG}${f.mine ? '<span>내 차</span>' : ''}</div>`
+      return `<div class="mk-car${f.mine ? ' mine' : ''}">${TOP_VAN_SVG}${f.mine ? '<span>내 차</span>' : ''}</div>`
     case 'spot':
       return `<div class="mk-spot"><span>${f.label}</span><i></i></div>`
     case 'dest':
@@ -57,7 +67,28 @@ export default function MapView({ features, fit, fitKey, padBottom }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const [maps, setMaps] = useState<Any | null | undefined>(undefined) // undefined = 불러오는 중, null = 실패
   const map = useRef<Any>(null)
-  const drawn = useRef(new Map<string, { sig: string; obj: Any }>())
+  // obj = 카카오 객체, el = 표시 DOM, shown/from/to/t0 = 부드럽게 옮기는 중인 위치, deg = 지금 돌린 각도
+  const drawn = useRef(new Map<string, { sig: string; obj: Any; el?: HTMLElement; shown?: LatLng; from?: LatLng; to?: LatLng; t0?: number; deg?: number }>())
+
+  // 차와 나는 틱(0.25초) 사이를 0.3초 동안 이어 그려 미끄러지듯 움직인다. 멀리 튀면 바로 옮긴다
+  useEffect(() => {
+    if (!maps) return
+    let raf = 0
+    const frame = () => {
+      const now = performance.now()
+      for (const d of drawn.current.values()) {
+        if (!d.to || !d.from || d.t0 === undefined) continue
+        const k = Math.min(1, (now - d.t0) / 300)
+        const p = { lat: d.from.lat + (d.to.lat - d.from.lat) * k, lng: d.from.lng + (d.to.lng - d.from.lng) * k }
+        d.obj.setPosition(new maps.LatLng(p.lat, p.lng))
+        d.shown = p
+        if (k === 1) d.from = d.to
+      }
+      raf = requestAnimationFrame(frame)
+    }
+    raf = requestAnimationFrame(frame)
+    return () => cancelAnimationFrame(raf)
+  }, [maps])
 
   useEffect(() => {
     let alive = true
@@ -100,15 +131,35 @@ export default function MapView({ features, fit, fitKey, padBottom }: Props) {
         }) })
         continue
       }
-      const content = html(f)
+      const sig = html(f)
       const pos = new maps.LatLng(f.pos.lat, f.pos.lng)
-      if (old?.sig === content) { old.obj.setPosition(pos); continue }
-      old?.obj.setMap(null)
-      live.set(f.id, { sig: content, obj: new maps.CustomOverlay({
-        map: m, position: pos, content,
-        yAnchor: f.kind === 'spot' ? 1 : 0.5,
-        zIndex: f.kind === 'me' ? 5 : f.kind === 'spot' || f.kind === 'rider' ? 4 : 3,
-      }) })
+      const moving = f.kind === 'car' || f.kind === 'me'
+      let d = old
+      if (old?.sig === sig) {
+        if (!moving) old.obj.setPosition(pos)
+      } else {
+        old?.obj.setMap(null)
+        const el = document.createElement('div')
+        el.innerHTML = sig
+        d = { sig, el, shown: f.pos, obj: new maps.CustomOverlay({
+          map: m, position: pos, content: el,
+          yAnchor: f.kind === 'spot' ? 1 : 0.5,
+          zIndex: f.kind === 'me' ? 5 : f.kind === 'spot' || f.kind === 'rider' ? 4 : 3,
+        }) }
+        live.set(f.id, d)
+      }
+      if (moving && d) {
+        const jump = !d.shown || Math.abs(d.shown.lat - f.pos.lat) + Math.abs(d.shown.lng - f.pos.lng) > 0.005
+        Object.assign(d, jump ? { from: f.pos, to: f.pos, shown: f.pos, t0: performance.now() } : { from: d.shown, to: f.pos, t0: performance.now() })
+      }
+      if (f.kind === 'car' && f.heading !== undefined && d?.el) {
+        // 359° → 1°를 한 바퀴 돌지 않게 가장 가까운 각도로
+        const prev = d.deg ?? f.heading
+        const deg = prev + ((((f.heading - prev) % 360) + 540) % 360) - 180
+        d.deg = deg
+        const svg = d.el.querySelector<SVGElement>('.van-top')
+        if (svg) svg.style.transform = `rotate(${deg}deg)`
+      }
     }
     for (const [id, d] of live) if (!seen.has(id)) { d.obj.setMap(null); live.delete(id) }
   }, [maps, features])

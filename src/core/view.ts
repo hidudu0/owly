@@ -115,7 +115,11 @@ export function spotPins(w: World): SpotPin[] {
 /** busy = 끝나지 않은 운행이 잡혀 있다 (빈 차로 핫플에 돌아가는 중이면 false) */
 export function vehiclePins(w: World): VehiclePin[] {
   const busy = new Set(Object.values(w.trips).filter((t) => t.vehicleId && w.sim.runs[t.id].phase !== 'done').map((t) => t.vehicleId))
-  return Object.values(w.sim.vehicles).map((v) => ({ id: v.id, pos: posAt(v.legs, w.now, w.hotspot.center), busy: busy.has(v.id) }))
+  return Object.values(w.sim.vehicles).map((v) => {
+    const l = v.legs.find((x) => x.t0 <= w.now && w.now < x.t1)
+    const leg = l && { from: l.from, to: l.to, k: (w.now - l.t0) / (l.t1 - l.t0) }
+    return { id: v.id, pos: posAt(v.legs, w.now, w.hotspot.center), busy: busy.has(v.id), ...(leg && { leg }) }
+  })
 }
 
 export function nightReport(w: World): NightReport {
