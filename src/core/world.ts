@@ -95,7 +95,7 @@ function act(w: World, a: Action): void {
       const noShows = Object.values(w.riders).filter((r) => r.isMe && r.status.tag === 'noShow').length
       w.sim.me = noShows >= w.config.maxNoShows
         ? { tag: 'blocked' }
-        : { tag: 'quote', origin: a.origin, dest: a.dest, options: plan(w, a.origin, a.dest).slice(0, 3).map((p) => p.proposal) }
+        : { tag: 'quote', origin: a.origin, dest: a.dest, options: apart(w, plan(w, a.origin, a.dest), true).slice(0, 3).map((p) => p.proposal) }
       return
     }
     case 'reserve': {
@@ -103,7 +103,7 @@ function act(w: World, a: Action): void {
       const chosen = me.options[a.optionIndex ?? 0]
       if (!chosen) return
       // 제안을 본 뒤 시간이 흘렀을 수 있어 지금 기준으로 다시 계산한다. 그 운행이 더는 안 되면 제안만 새로 고친다.
-      const plans = plan(w, me.origin, me.dest)
+      const plans = apart(w, plan(w, me.origin, me.dest), true)
       const p = plans.find((x) => x.proposal.tripId === chosen.tripId && x.proposal.spot.id === chosen.spot.id)
       if (!p) {
         me.options = plans.slice(0, 3).map((x) => x.proposal)
@@ -306,24 +306,38 @@ export function posAt(legs: Leg[], t: Min, home: LatLng): LatLng {
   return pos
 }
 
-/** 데모: 내 호출 뒤 모으는 시간 안에 동행 승객을 고르게 나눠 보낸다. 집은 내 도착지에서 300~900m 떨어진 곳 */
+/** 데모: 내 호출 뒤 모으는 시간 안에 동행 승객을 고르게 나눠 보낸다. 내 승차 지점 근처에서 출발, 집은 내 도착지에서 300~900m */
 function scheduleCompanions(w: World, me: { request: { origin: LatLng; dest: Place; at: Min }; status: { tag: string; tripId?: string } }): void {
   const tripId = me.status.tripId
   if (!tripId || w.sim.companions <= 0) return
   // 남은 모으기 시간 안에 고르게. 다른 사람이 먼저 연 운행에 합류했으면 마감이 7분보다 빠르다
+  const spot = w.trips[tripId].spot.pos
   const window = w.config.dispatch.kind === 'gather' ? Math.max(0.5, w.trips[tripId].departAt - w.now) : 5
   for (let i = 1; i <= w.sim.companions; i++) {
     const r = 300 + 600 * rand(w)
     const a = 2 * Math.PI * rand(w)
     const o = 2 * Math.PI * rand(w)
+    const near = 150 * Math.sqrt(rand(w))
     w.sim.scripted.push({
       at: w.now + (window * 0.8 * i) / (w.sim.companions + 1),
-      origin: offsetM(me.request.origin, 120 * Math.cos(o), 120 * Math.sin(o)),
+      // 출발은 내 승차 지점에서 150m 안. 내 위치 기준이면 걷기 한도(250m)를 넘어 다른 차로 빠질 수 있다
+      origin: offsetM(spot, near * Math.cos(o), near * Math.sin(o)),
       dest: { name: `${me.request.dest.name} 근처`, pos: offsetM(me.request.dest.pos, r * Math.cos(a), r * Math.sin(a)) },
       tripId,
     })
   }
   w.sim.scripted.sort((x, y) => x.at - y.at)
+}
+
+/** 데모 이야기 모드(companions > 0): 나와 배경 가짜 승객을 같은 차에 태우지 않는다.
+ *  내 차에는 내 도착지 근처로 가는 동행 승객만 탄다. 확정 규칙(15분)은 방향을 보지 않아 먼 동네 승객도 묶이기 때문.
+ *  KPI·점수 시뮬레이션은 companions = 0이라 영향이 없다. */
+function apart(w: World, plans: Plan[], isMe: boolean): Plan[] {
+  if (w.sim.companions <= 0) return plans
+  return plans.filter((p) => {
+    const t = p.proposal.tripId
+    return t === null || (!isMe && !w.trips[t].riderIds.some((id) => w.riders[id].isMe))
+  })
 }
 
 /** 데모 동행 승객: 내 운행에 합류할 수 있으면 합류, 아니면 첫 제안 */
@@ -352,7 +366,7 @@ function spawn(w: World): void {
   const a = 2 * Math.PI * rand(w)
   const origin = offsetM(w.hotspot.center, r * Math.cos(a), r * Math.sin(a))
   const dest = { name: `${gu.guName} 주택가`, pos: offsetM({ lat: cell[0], lng: cell[1] }, (rand(w) * 2 - 1) * 125, (rand(w) * 2 - 1) * 125) }
-  const best = plan(w, origin, dest)[0]
+  const best = apart(w, plan(w, origin, dest), false)[0]
   if (best && best.proposal.departAt <= w.now + w.config.riderMaxWaitMin) book(w, origin, dest, false, best)
 }
 
