@@ -59,16 +59,16 @@ export default function App() {
   const [route, setRoute] = useState<{ trip: string; path: LatLng[] } | null>(null)
   const [stars, setStars] = useState(0)
 
-  // 첫 화면 3초 → 광고 2초 → 홈 (배너로 내려앉음)
-  useEffect(() => {
-    const a = setTimeout(() => setBoot('ad'), 3000)
-    const b = setTimeout(() => setBoot((s) => (s === 'ad' ? 'home' : s)), 5000)
-    return () => [a, b].forEach(clearTimeout)
-  }, [])
-
   // 시계. 홈(요금 비교)에 있는 동안은 견적을 계속 새로 낸다
   useEffect(() => {
+    let bootMs = 0
     const id = setInterval(() => {
+      // 피드백 모드(/feedback.html)가 화면을 멈춰 둘 때
+      if ((window as { owlyPaused?: boolean }).owlyPaused) return
+      // 첫 화면 3초 → 광고 2초 → 홈 (배너로 내려앉음)
+      bootMs += TICK_MS
+      if (bootMs === 3000) setBoot((s) => (s === 'logo' ? 'ad' : s))
+      if (bootMs === 5000) setBoot((s) => (s === 'ad' ? 'home' : s))
       setW((cur) => {
         let n = reduce(cur, { type: 'tick', dtMin: (SPEED * TICK_MS) / 60000 })
         if (n.sim.me.tag === 'quote') n = reduce(n, { type: 'search', origin: ORIGIN, dest: destRef.current })
@@ -105,7 +105,7 @@ export default function App() {
 
   const showTabs = v.tag === 'quote' || v.tag === 'idle' || v.tag === 'noService'
   return (
-    <div className={`app ${showTabs ? 'with-tabs' : ''}`}>
+    <div className={`app ${showTabs ? 'with-tabs' : ''}`} data-screen={boot === 'logo' || boot === 'ad' ? boot : picking ? 'picker' : v.tag}>
       <MapView features={features} fit={fit} fitKey={fitKey} padBottom={SHEET_H[v.tag] ?? 320} />
       <Top v={v} cars={cars.length} onBack={() => send({ type: 'cancel' })} />
       <div className="sheet">

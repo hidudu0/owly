@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<title>Owly 피드백 모드</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/wanteddev/wanted-sans@v1.0.3/packages/wanted-sans/fonts/webfonts/variable/split/WantedSansVariable.min.css" />
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { font-family: "Wanted Sans Variable", system-ui, sans-serif; background: #1B1E27; color: #E9ECF3; display: flex; gap: 24px; padding: 16px; height: 100vh; overflow: hidden; }
+  button { font: inherit; cursor: pointer; }
+  .stage { flex: none; position: relative; }
+  .phone { position: absolute; left: 0; top: 0; width: 390px; height: 844px; transform-origin: 0 0; border-radius: 28px; overflow: hidden; box-shadow: 0 0 0 8px #0E1016, 0 20px 60px rgba(0,0,0,.5); }
+  .phone iframe { width: 390px; height: 844px; border: 0; display: block; background: #fff; }
+  .layer { position: absolute; inset: 0; }
+  .layer.use { pointer-events: none; }
+  .layer.pin { cursor: crosshair; }
+  .layer.area { cursor: cell; }
+  .mk { position: absolute; width: 26px; height: 26px; margin: -26px 0 0 -13px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: #FF3D71; box-shadow: 0 2px 6px rgba(0,0,0,.4); }
+  .mk b { display: block; transform: rotate(45deg); color: #fff; font-size: 13px; line-height: 26px; text-align: center; }
+  .box { position: absolute; border: 2px dashed #FF3D71; background: rgba(255,61,113,.12); border-radius: 6px; }
+  .box b { position: absolute; left: -2px; top: -22px; background: #FF3D71; color: #fff; font-size: 12px; padding: 2px 7px; border-radius: 6px 6px 6px 0; }
+  .mk.draft, .box.draft { outline: 3px solid #FFC83D; }
+  .mk.hot, .box.hot { outline: 3px solid #fff; }
+  .panel { flex: 1; min-width: 300px; max-width: 520px; display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+  h1 { font-size: 18px; } h1 small { font-size: 12px; font-weight: 500; color: #9AA3B5; margin-left: 6px; }
+  .modes { display: flex; gap: 6px; }
+  .modes button { flex: 1; padding: 10px 0; border-radius: 10px; border: 1px solid #343949; background: #252935; color: #C9CFDB; font-weight: 600; }
+  .modes button.on { background: #1D5CF0; border-color: #1D5CF0; color: #fff; }
+  .bar { display: flex; gap: 6px; align-items: center; font-size: 13px; color: #9AA3B5; }
+  .bar b { color: #FFC83D; }
+  .bar button { margin-left: auto; padding: 6px 10px; border-radius: 8px; border: 1px solid #343949; background: none; color: #C9CFDB; font-size: 12px; }
+  .bar button + button { margin-left: 0; }
+  .draftbox { background: #252935; border: 1px solid #FFC83D; border-radius: 12px; padding: 10px; display: grid; gap: 8px; }
+  .draftbox p { font-size: 12px; color: #9AA3B5; }
+  textarea { width: 100%; min-height: 84px; resize: vertical; border-radius: 8px; border: 1px solid #343949; background: #1B1E27; color: #fff; padding: 8px; font: inherit; font-size: 14px; }
+  .row { display: flex; gap: 6px; } .row button { flex: 1; padding: 8px; border-radius: 8px; border: 0; background: #343949; color: #fff; }
+  .row button.go { background: #1D5CF0; }
+  .list { overflow: auto; display: grid; gap: 8px; align-content: start; padding-bottom: 20px; }
+  .list h2 { font-size: 12px; color: #9AA3B5; font-weight: 600; margin-top: 6px; }
+  .item { background: #252935; border-radius: 10px; padding: 10px; display: grid; grid-template-columns: 24px 1fr auto; gap: 4px 8px; font-size: 14px; }
+  .item.done { opacity: .45; } .item.done .t { text-decoration: line-through; }
+  .item .n { width: 22px; height: 22px; border-radius: 50%; background: #FF3D71; color: #fff; font-size: 12px; display: grid; place-items: center; }
+  .item .t { white-space: pre-wrap; }
+  .item .meta { grid-column: 2 / 4; font-size: 11px; color: #8089A0; }
+  .item .acts { display: flex; gap: 4px; } .item .acts button { border: 0; background: none; color: #9AA3B5; font-size: 12px; padding: 2px 4px; }
+  .help { font-size: 12px; color: #8089A0; line-height: 1.6; }
+  kbd { background: #343949; border-radius: 4px; padding: 0 5px; font-family: inherit; }
+</style>
+</head>
+<body>
+<div class="stage" id="stage">
+  <div class="phone" id="phone">
+    <iframe id="app" src="/"></iframe>
+    <div class="layer use" id="layer"></div>
+  </div>
+</div>
+<div class="panel">
+  <h1>Owly 피드백 모드<small>로컬 전용 · feedback/comments.json에 저장</small></h1>
+  <div class="modes">
+    <button data-m="use">조작 <kbd>1</kbd></button>
+    <button data-m="pin">핀 <kbd>2</kbd></button>
+    <button data-m="area">구역 <kbd>3</kbd></button>
+  </div>
+  <div class="bar">지금 화면 <b id="screen">-</b>
+    <button id="hold">흐름 멈춤: 끔</button>
+    <button id="restart">처음부터</button>
+  </div>
+  <div id="draft"></div>
+  <div class="list" id="list"></div>
+  <p class="help">조작으로 원하는 화면까지 간 뒤 핀(클릭)이나 구역(드래그)을 고르세요. 핀·구역 모드에서는 앱 시간이 멈춥니다. 댓글 입력 중 <kbd>Enter</kbd> 저장, <kbd>Shift+Enter</kbd> 줄바꿈, <kbd>Esc</kbd> 취소.</p>
+</div>
+<script>
+const NAMES = { logo: '로고 스플래시', ad: '광고 스플래시', idle: '홈', quote: '홈 (도착지 선택됨)', noService: '승차 지점 없음', picker: '도착지 검색', searching: '같이 갈 사람 찾기', walking: '승차 지점까지 걷기', boarding: '탑승 대기', onboard: '타고 가기', arrived: '하차·결제', unmatched: '매칭 실패', cancelled: '취소됨', blocked: '이용 정지' }
+const name = (s) => NAMES[s] || s || '-'
+const $ = (id) => document.getElementById(id)
+const app = $('app'), layer = $('layer'), phone = $('phone'), stage = $('stage')
+let comments = [], mode = 'use', hold = false, screen = '', draft = null, hot = null
+
+// 화면 높이에 맞춰 폰을 줄인다
+let scale = 1
+function fit() {
+  scale = Math.min(1, (innerHeight - 32) / 844)
+  phone.style.transform = `scale(${scale})`
+  stage.style.width = 390 * scale + 'px'; stage.style.height = 844 * scale + 'px'
+}
+addEventListener('resize', fit); fit()
+
+const save = () => fetch('/__fb', { method: 'POST', body: JSON.stringify(comments) })
+fetch('/__fb').then((r) => r.json()).then((c) => { comments = c; render() })
+
+function setMode(m) {
+  mode = m; layer.className = 'layer ' + m
+  document.querySelectorAll('.modes button').forEach((b) => b.classList.toggle('on', b.dataset.m === m))
+}
+document.querySelectorAll('.modes button').forEach((b) => (b.onclick = () => setMode(b.dataset.m)))
+setMode('use')
+$('hold').onclick = () => { hold = !hold; $('hold').textContent = '흐름 멈춤: ' + (hold ? '켬' : '끔') }
+$('restart').onclick = () => { cancelDraft(); app.contentWindow.location.reload() }
+
+// 앱 상태 읽기·멈추기 (같은 주소라 iframe 안을 볼 수 있다)
+setInterval(() => {
+  const w = app.contentWindow, d = app.contentDocument
+  if (!w || !d) return
+  w.owlyPaused = hold || mode !== 'use' || !!draft
+  const s = d.querySelector('[data-screen]')?.dataset.screen || ''
+  if (s !== screen) { screen = s; $('screen').textContent = name(s); render() }
+}, 200)
+
+function targetAt(x, y) {
+  const el = app.contentDocument?.elementFromPoint(x, y)
+  if (!el) return ''
+  const hit = el.closest('button, .sheet, .mini, .top, .tabs, .boot, .map') || el
+  const txt = (el.innerText || el.getAttribute('aria-label') || '').trim() || (hit.innerText || '').trim()
+  if (hit.classList.contains('map') && !txt) return '지도'
+  return txt.replace(/\s+/g, ' ').slice(0, 90)
+}
+
+// 핀·구역 그리기
+const pt = (e) => { const r = layer.getBoundingClientRect(); return { x: Math.round((e.clientX - r.left) / scale), y: Math.round((e.clientY - r.top) / scale) } }
+let start = null
+layer.onpointerdown = (e) => {
+  if (mode === 'use') return
+  e.preventDefault() // 클릭 뒤 포커스가 댓글 칸을 떠나지 않게
+  start = pt(e); layer.setPointerCapture(e.pointerId)
+  if (mode === 'pin') { openDraft({ kind: 'pin', x: start.x, y: start.y, w: 0, h: 0 }); start = null }
+}
+layer.onpointermove = (e) => {
+  if (!start) return
+  const p = pt(e)
+  draft = { kind: 'area', x: Math.min(start.x, p.x), y: Math.min(start.y, p.y), w: Math.abs(p.x - start.x), h: Math.abs(p.y - start.y), sizing: true }
+  render()
+}
+layer.onpointerup = (e) => {
+  if (!start) return
+  const p = pt(e), s = start; start = null
+  const box = { kind: 'area', x: Math.min(s.x, p.x), y: Math.min(s.y, p.y), w: Math.abs(p.x - s.x), h: Math.abs(p.y - s.y) }
+  openDraft(box.w < 8 && box.h < 8 ? { kind: 'pin', x: p.x, y: p.y, w: 0, h: 0 } : box)
+}
+
+function openDraft(d) {
+  draft = { ...d, screen, target: targetAt(d.x + d.w / 2, d.y + d.h / 2) }
+  $('draft').innerHTML = ''
+  render()
+  const t = $('draft').querySelector('textarea'); t.focus()
+}
+function cancelDraft() { draft = null; render() }
+function commit() {
+  const text = $('draft').querySelector('textarea')?.value.trim()
+  if (!draft || !text) return
+  const n = comments.reduce((m, c) => Math.max(m, c.n), 0) + 1
+  const { sizing, ...d } = draft
+  comments.push({ id: crypto.randomUUID(), n, ...d, text, at: new Date().toISOString(), done: false })
+  draft = null; save(); render()
+}
+
+function mark(c, cls = '') {
+  if (c.kind === 'pin') return `<div class="mk ${cls}" style="left:${c.x}px;top:${c.y}px"><b>${c.n ?? '+'}</b></div>`
+  return `<div class="box ${cls}" style="left:${c.x}px;top:${c.y}px;width:${c.w}px;height:${c.h}px"><b>${c.n ?? '+'}</b></div>`
+}
+const esc = (s) => s.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch])
+
+function render() {
+  layer.innerHTML = comments.filter((c) => c.screen === screen && !c.done).map((c) => mark(c, c.id === hot ? 'hot' : '')).join('') + (draft ? mark(draft, 'draft') : '')
+  if (draft && !draft.sizing && !$('draft').querySelector('textarea')) {
+    $('draft').innerHTML = `<div class="draftbox"><p>${name(draft.screen)} · ${draft.kind === 'pin' ? '핀' : '구역'}${draft.target ? ' · "' + esc(draft.target) + '"' : ''}</p>
+      <textarea placeholder="무엇이 어떻게 바뀌면 좋을지 적어 주세요"></textarea>
+      <div class="row"><button id="cx">취소</button><button class="go" id="ok">저장</button></div></div>`
+    $('cx').onclick = cancelDraft; $('ok').onclick = commit
+    $('draft').querySelector('textarea').onkeydown = (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); commit() }
+      if (e.key === 'Escape') cancelDraft()
+    }
+  }
+  if (!draft) $('draft').innerHTML = ''
+  const here = comments.filter((c) => c.screen === screen), rest = comments.filter((c) => c.screen !== screen)
+  const item = (c) => `<div class="item ${c.done ? 'done' : ''}" data-id="${c.id}"><span class="n">${c.n}</span><span class="t">${esc(c.text)}</span>
+    <span class="acts"><button data-a="done">${c.done ? '되살리기' : '완료'}</button><button data-a="del">삭제</button></span>
+    <span class="meta">${name(c.screen)} · ${c.kind === 'pin' ? '핀' : '구역'}${c.target ? ' · "' + esc(c.target) + '"' : ''}</span></div>`
+  $('list').innerHTML = `<h2>이 화면 (${here.length})</h2>${here.map(item).join('')}` + (rest.length ? `<h2>다른 화면 (${rest.length})</h2>${rest.map(item).join('')}` : '')
+}
+$('list').onclick = (e) => {
+  const it = e.target.closest('.item'); if (!it) return
+  const c = comments.find((x) => x.id === it.dataset.id)
+  const a = e.target.dataset.a
+  if (a === 'del') comments = comments.filter((x) => x !== c)
+  else if (a === 'done') c.done = !c.done
+  else { hot = hot === c.id ? null : c.id; render(); return }
+  save(); render()
+}
+addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'TEXTAREA') return
+  if (e.key === '1') setMode('use'); if (e.key === '2') setMode('pin'); if (e.key === '3') setMode('area')
+  if (e.key === 'Escape') cancelDraft()
+})
+</script>
+</body>
+</html>
