@@ -49,6 +49,7 @@ const mmss = (sec: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 // 차는 core가 준 직선 구간(leg)을 카카오 길찾기 도로로 바꿔 그 위를 달린다. 구간마다 한 번만 묻는다
+// 내 차의 구간들은 ride()가 한 번에 물어 채운다. 지도에 그리는 길과 차가 달리는 길이 같아야 해서
 type Leg = NonNullable<ReturnType<typeof vehiclePins>[number]['leg']>
 const roads = new Map<string, LatLng[] | 'wait'>()
 const legKey = (l: { from: LatLng; to: LatLng }) => `${l.from.lat.toFixed(5)},${l.from.lng.toFixed(5)}>${l.to.lat.toFixed(5)},${l.to.lng.toFixed(5)}`
@@ -61,6 +62,22 @@ function road(l: { from: LatLng; to: LatLng }): LatLng[] | undefined {
   }
   const path = roads.get(key)
   return Array.isArray(path) ? path : undefined
+}
+/** 승차 지점 → 내릴 곳들을 카카오에 한 번에 묻고, 받은 구간별 길을 roads에 넣는다.
+ *  구간마다 따로 물으면 카카오가 다른 길(예: 강변북로)을 줘서, 차가 그려진 경로를 벗어나 한강 위를 달렸다 */
+const rides = new Map<string, Promise<LatLng[][]>>()
+function ride(stops: LatLng[]): Promise<LatLng[][]> {
+  const legs = stops.slice(1).map((to, i) => ({ from: stops[i], to }))
+  const key = legs.map(legKey).join('|')
+  if (!rides.has(key)) {
+    for (const l of legs) if (!roads.has(legKey(l))) roads.set(legKey(l), 'wait')
+    rides.set(key, getRoute(stops).then((r) => legs.map((l, i) => {
+      const path = (r.legs[i]?.length ?? 0) > 1 ? r.legs[i] : [l.from, l.to]
+      roads.set(legKey(l), path)
+      return path
+    })))
+  }
+  return rides.get(key)!
 }
 function onRoad(l: Leg): { pos: LatLng; heading: number; track: Track } {
   const key = legKey(l)
@@ -123,7 +140,7 @@ export default function App({ onClock }: { onClock?: (t: string) => void } = {})
   const [overlay, setOverlay] = useState<'menu' | 'call' | 'nav' | null>(null)
   const [page, setPage] = useState<PageId | null>(null)
   const [history, setHistory] = useState<Past[]>(PAST)
-  const [route, setRoute] = useState<{ trip: string; path: LatLng[] } | null>(null)
+  const [route, setRoute] = useState<{ key: string; legs: LatLng[][] } | null>(null)
   const [stars, setStars] = useState(0)
 
   // 시계. 홈에 있는 동안은 견적을 계속 새로 낸다
@@ -160,11 +177,10 @@ export default function App({ onClock }: { onClock?: (t: string) => void } = {})
   const v = myView(w)
   const me = w.sim.me.tag === 'rider' ? w.riders[w.sim.me.riderId] : undefined
   const trip = me && 'tripId' in me.status ? w.trips[me.status.tripId] : undefined
-  // 내 차가 갈 구간(승차 지점 → 내릴 곳들 → 홍대)의 도로를 미리 받아 둔다. 구간이 바뀔 때 길을 기다리느라 서지 않게
-  if (trip && (v.tag === 'walking' || v.tag === 'boarding' || v.tag === 'onboard')) {
-    const stops = [trip.spot.pos, ...trip.dropOrder.map((id) => w.riders[id].request.dest.pos), HOT.center]
-    stops.slice(1).forEach((to, i) => road({ from: stops[i], to }))
-  }
+  // 내 이동 경로 (승차 지점 → 내릴 곳들). 걷는 동안 미리 받아 두어 차가 구간이 바뀔 때 길을 기다리며 서지 않는다
+  const stops = trip && (v.tag === 'walking' || v.tag === 'boarding' || v.tag === 'onboard')
+    ? [trip.spot.pos, ...trip.dropOrder.map((id) => w.riders[id].request.dest.pos)] : null
+  const stopsKey = stops?.map((p) => `${p.lat},${p.lng}`).join(';') ?? ''
   const cars = vehiclePins(w).map((c) => {
     const parked = !c.leg && Math.abs(c.pos.lat - HOT.center.lat) + Math.abs(c.pos.lng - HOT.center.lng) < 1e-6
     if (!c.leg && !parked) return { ...c, pos: lastPos.get(c.id) ?? c.pos, heading: lastHeading.get(c.id) ?? 0 }
@@ -204,13 +220,15 @@ export default function App({ onClock }: { onClock?: (t: string) => void } = {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [v.tag, cancelFee])
 
-  // 타고 가는 길: 카카오 길찾기(배포 환경) 또는 직선
+  // 타고 가는 길: 카카오 길찾기(배포 환경) 또는 직선. 같은 길을 지도에 그리고 차도 그 위를 달린다
   useEffect(() => {
-    if (v.tag !== 'onboard' || !trip || route?.trip === trip.id) return
-    const pts = [trip.spot.pos, ...trip.dropOrder.map((id) => w.riders[id].request.dest.pos)]
-    setRoute({ trip: trip.id, path: pts })
-    getRoute(pts).then((r) => setRoute({ trip: trip.id, path: r.path }))
-  }, [v.tag, trip, route, w.riders])
+    if (!stops) return
+    road({ from: stops.at(-1)!, to: HOT.center }) // 다 내려 주고 홍대로 돌아가는 길
+    let live = true
+    ride(stops).then((legs) => live && setRoute({ key: stopsKey, legs }))
+    return () => { live = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stopsKey])
 
   // 내린 이동은 이용내역 맨 위에 쌓는다
   const receipt = v.tag === 'arrived' ? v.receipt : null
@@ -222,7 +240,7 @@ export default function App({ onClock }: { onClock?: (t: string) => void } = {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [receipt?.dropAt])
 
-  const { features, fit, fitKey } = useMemo(() => mapFor(v, w, trip, route?.trip === trip?.id ? route?.path : undefined, cars, origin.pos, mePos, dest, walkPath),
+  const { features, fit, fitKey } = useMemo(() => mapFor(v, w, trip, route?.key === stopsKey ? route.legs : undefined, cars, origin.pos, mePos, dest, walkPath),
     [v, w, trip, route, cars, origin, mePos, dest, walkPath])
 
   const hhmm = clock(w.now).replace(/^0/, '')
@@ -271,7 +289,7 @@ export default function App({ onClock }: { onClock?: (t: string) => void } = {})
 const SHEET_H: Partial<Record<MyView['tag'], number>> = { quote: 400, searching: 300, walking: 350, boarding: 350, onboard: 300, arrived: 500 }
 
 type Car = ReturnType<typeof vehiclePins>[number] & { heading: number; track?: Track }
-function mapFor(v: MyView, w: World, trip: World['trips'][string] | undefined, routePath: LatLng[] | undefined, cars: Car[], origin: LatLng, mePos: LatLng, dest: Place, walkPath: LatLng[]) {
+function mapFor(v: MyView, w: World, trip: World['trips'][string] | undefined, routeLegs: LatLng[][] | undefined, cars: Car[], origin: LatLng, mePos: LatLng, dest: Place, walkPath: LatLng[]) {
   const f: Feature[] = []
   const myCar = cars.find((c) => c.id === trip?.vehicleId)
   const car = (c: Car): Feature => ({ id: `car-${c.id}`, kind: 'car', pos: c.pos, heading: c.heading, track: c.track, mine: c.id === trip?.vehicleId })
@@ -295,13 +313,13 @@ function mapFor(v: MyView, w: World, trip: World['trips'][string] | undefined, r
       return { features: f, fit: [origin, v.spot.pos], fitKey: `walk-${v.spot.id}` }
     }
     case 'onboard': {
-      const path = routePath ?? [trip!.spot.pos, ...trip!.dropOrder.map((id) => w.riders[id].request.dest.pos)]
+      const drops = trip!.dropOrder.map((id) => w.riders[id].request.dest.pos)
+      const legs = routeLegs ?? drops.map((p, i) => [i ? drops[i - 1] : trip!.spot.pos, p])
+      const path = legs.flat()
       // 내가 내리는 곳까지는 파랗게, 그 뒤로 다른 사람을 내려 주러 가는 길은 회색
-      const mine = trip!.dropOrder.map((id) => w.riders[id]).find((r) => r.isMe)!.request.dest.pos
-      const gap = (p: LatLng) => Math.hypot(p.lat - mine.lat, p.lng - mine.lng)
-      const cut = path.reduce((best, p, i) => (gap(p) < gap(path[best]) ? i : best), 0)
-      f.push({ id: 'route', kind: 'route', path: path.slice(0, cut + 1) })
-      if (cut < path.length - 1) f.push({ id: 'route-rest', kind: 'route', path: path.slice(cut), muted: true })
+      const mine = trip!.dropOrder.findIndex((id) => w.riders[id].isMe)
+      f.push({ id: 'route', kind: 'route', path: legs.slice(0, mine + 1).flat() })
+      if (mine < legs.length - 1) f.push({ id: 'route-rest', kind: 'route', path: [legs[mine].at(-1)!, ...legs.slice(mine + 1).flat()], muted: true })
       for (const id of trip?.dropOrder ?? []) {
         const r = w.riders[id]
         f.push(r.isMe ? { id: 'dest', kind: 'dest', pos: r.request.dest.pos } : { id: `drop-${id}`, kind: 'other', pos: r.request.dest.pos })

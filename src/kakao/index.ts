@@ -6,7 +6,8 @@ import { DEFAULT_CONFIG, type Config } from '../core/config.ts'
 import { cumKm, driveMin } from '../core/geo.ts'
 import type { LatLng, Place } from '../core/types.ts'
 
-export type Route = { source: 'kakao' | 'estimate'; km: number; min: number; path: LatLng[] }
+/** legs[i] = points[i] → points[i+1] 구간의 길. path = legs를 이은 전체 길 */
+export type Route = { source: 'kakao' | 'estimate'; km: number; min: number; path: LatLng[]; legs: LatLng[][] }
 
 type KakaoRoutes = {
   routes?: {
@@ -28,10 +29,13 @@ async function kakaoRoute(points: LatLng[]): Promise<Route> {
   if (!res.ok) throw new Error(`route ${res.status}`)
   const r = ((await res.json()) as KakaoRoutes).routes?.[0]
   if (r?.result_code !== 0) throw new Error(r?.result_msg ?? 'no route')
-  const path: LatLng[] = []
-  for (const s of r.sections) for (const road of s.roads)
-    for (let i = 0; i + 1 < road.vertexes.length; i += 2) path.push({ lat: road.vertexes[i + 1], lng: road.vertexes[i] })
-  return { source: 'kakao', km: r.summary.distance / 1000, min: r.summary.duration / 60, path }
+  const legs = r.sections.map((s) => {
+    const leg: LatLng[] = []
+    for (const road of s.roads)
+      for (let i = 0; i + 1 < road.vertexes.length; i += 2) leg.push({ lat: road.vertexes[i + 1], lng: road.vertexes[i] })
+    return leg
+  })
+  return { source: 'kakao', km: r.summary.distance / 1000, min: r.summary.duration / 60, path: legs.flat(), legs }
 }
 
 /** points[0] 출발, 마지막 도착, 사이는 경유지(최대 30개). 브라우저에서 카카오 경로를 먼저 시도하고, 실패하면 추정값 */
@@ -44,7 +48,7 @@ export async function getRoute(points: LatLng[], cfg: Config = DEFAULT_CONFIG): 
     }
   }
   const km = points.length < 2 ? 0 : cumKm(points[0], points.slice(1), cfg).at(-1)!
-  return { source: 'estimate', km, min: driveMin(km, cfg), path: points }
+  return { source: 'estimate', km, min: driveMin(km, cfg), path: points, legs: points.slice(1).map((p, i) => [points[i], p]) }
 }
 
 // SDK 전역 객체는 타입 패키지 없이 쓴다 (새 의존성 금지)
