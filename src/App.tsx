@@ -88,9 +88,14 @@ function onRoad(l: Leg): { pos: LatLng; heading: number; track: Track } {
 }
 const lastHeading = new Map<string, number>()
 const lastPos = new Map<string, LatLng>() // 내려 주느라 멈춘 차는 달리던 도로 위 자리에 그대로 둔다
-// 쉬는 차는 홍대 근처 지하철 출구 승차 지점(큰길)에 세운다. 위치와 방향은 그 지점에서 출발하는 도로의 첫 구간
+// 쉬는 차는 홍대 근처 지하철 출구 승차 지점(큰길)에 세운다. 방향은 그 지점에서 출발하는 도로의 첫 구간
 const PARK = (spots as Spot[]).filter((s) => s.name.includes('출구')).map((s) => s.pos)
   .sort((a, b) => Math.hypot(a.lat - HOT.center.lat, a.lng - HOT.center.lng) - Math.hypot(b.lat - HOT.center.lat, b.lng - HOT.center.lng))
+const parkOf = (id: string) => PARK[(Number(id.slice(1)) - 1) % PARK.length]
+const same = (a: LatLng, b: LatLng) => Math.abs(a.lat - b.lat) + Math.abs(a.lng - b.lng) < 1e-6
+// core는 쉬는 차를 핫플 한가운데(역 교차로 안)에 둔다. 지도에서는 차마다 자기 출구에 세우므로, 한가운데를 오가는 구간도 그 출구에서 시작하고 끝낸다.
+// 한가운데에서 출발시키면 카카오가 66m 거리를 유턴 1km 길로 줘서, 1초 남짓한 배차 구간 동안 차가 그 길을 튀듯 돌았다
+const atPark = (id: string, p: LatLng) => (same(p, HOT.center) ? parkOf(id) : p)
 
 const short = (name: string) => name.replace(/^(집|현재 위치) · /, '')
 
@@ -182,9 +187,14 @@ export default function App({ onClock }: { onClock?: (t: string) => void } = {})
     ? [trip.spot.pos, ...trip.dropOrder.map((id) => w.riders[id].request.dest.pos)] : null
   const stopsKey = stops?.map((p) => `${p.lat},${p.lng}`).join(';') ?? ''
   const cars = vehiclePins(w).map((c) => {
-    const parked = !c.leg && Math.abs(c.pos.lat - HOT.center.lat) + Math.abs(c.pos.lng - HOT.center.lng) < 1e-6
-    if (!c.leg && !parked) return { ...c, pos: lastPos.get(c.id) ?? c.pos, heading: lastHeading.get(c.id) ?? 0 }
-    const r = onRoad(c.leg ?? { from: PARK[(Number(c.id.slice(1)) - 1) % PARK.length], to: HOT.center, k: 0 })
+    const leg = c.leg && { ...c.leg, from: atPark(c.id, c.leg.from), to: atPark(c.id, c.leg.to) }
+    if (!leg || same(leg.from, leg.to)) {
+      // 서 있는 차: 쉬는 차는 자기 출구, 태우거나 내려 주느라 선 차는 달리던 도로 위 마지막 자리
+      const pos = leg ? leg.from : same(c.pos, HOT.center) ? parkOf(c.id) : lastPos.get(c.id) ?? c.pos
+      lastPos.set(c.id, pos)
+      return { ...c, pos, heading: lastHeading.get(c.id) ?? onRoad({ from: pos, to: HOT.center, k: 0 }).heading }
+    }
+    const r = onRoad(leg)
     lastHeading.set(c.id, r.heading)
     lastPos.set(c.id, r.pos)
     return { ...c, pos: r.pos, heading: r.heading, track: r.track }
@@ -223,12 +233,12 @@ export default function App({ onClock }: { onClock?: (t: string) => void } = {})
   // 타고 가는 길: 카카오 길찾기(배포 환경) 또는 직선. 같은 길을 지도에 그리고 차도 그 위를 달린다
   useEffect(() => {
     if (!stops) return
-    road({ from: stops.at(-1)!, to: HOT.center }) // 다 내려 주고 홍대로 돌아가는 길
+    if (trip!.vehicleId) road({ from: stops.at(-1)!, to: parkOf(trip!.vehicleId) }) // 다 내려 주고 자기 출구로 돌아가는 길
     let live = true
     ride(stops).then((legs) => live && setRoute({ key: stopsKey, legs }))
     return () => { live = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stopsKey])
+  }, [stopsKey, trip?.vehicleId])
 
   // 내린 이동은 이용내역 맨 위에 쌓는다
   const receipt = v.tag === 'arrived' ? v.receipt : null
